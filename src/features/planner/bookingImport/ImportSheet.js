@@ -33,7 +33,7 @@ async function pickConfirmationFile() {
 
 // Paste any booking confirmation — airline, hotel, rental car, liveaboard, tour — or choose the
 // saved email / PDF; `onResult` gets the itinerary items to review.
-export default function ImportSheet({ visible, signedIn, onCancel, onResult }) {
+export default function ImportSheet({ visible, signedIn, plan, onCancel, onResult }) {
   const [text, setText] = useState('');
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -48,7 +48,8 @@ export default function ImportSheet({ visible, signedIn, onCancel, onResult }) {
     setBusy(true); setError('');
     try {
       const result = await readBooking({
-        raw: file?.raw || text, pdfBase64: file?.pdfBase64 || '', signedIn, today: todayString(), smartImport: smartImportBooking,
+        raw: file?.raw || text, pdfBase64: file?.pdfBase64 || '', signedIn, today: todayString(),
+        tripContext: { startDate: plan?.startDate || '', endDate: plan?.endDate || '' }, smartImport: smartImportBooking,
       });
       onResult(result);
     } catch (nextError) {

@@ -9,10 +9,10 @@ const importError = (message, code = 'IMPORT_FAILED') => Object.assign(new Error
 // (the Worker) is only asked when they can't fill everything in, and only for signed-in divers.
 // PDFs always need smart import. Returns { items, issues, source: 'device' | 'ai' }; each item is a
 // plain itinerary leg carrying its own `reference`. Throws with a message to show otherwise.
-export async function readBooking({ raw = '', pdfBase64 = '', signedIn = false, today, smartImport }) {
+export async function readBooking({ raw = '', pdfBase64 = '', signedIn = false, today, tripContext, smartImport }) {
   if (pdfBase64) {
     if (!signedIn) throw importError('Sign in to your DMZ account to import a PDF — PDFs are read with smart import.', 'AUTH_REQUIRED');
-    const result = await smartImport({ pdfBase64, referenceDate: today });
+    const result = await smartImport({ pdfBase64, referenceDate: today, tripContext });
     if (!result.items.length) throw importError('No bookings were found in that PDF.');
     return { ...result, source: 'ai' };
   }
@@ -22,7 +22,7 @@ export async function readBooking({ raw = '', pdfBase64 = '', signedIn = false, 
   const referenceDate = sentDate || today;
   const flights = parseFlightText(text, { today: referenceDate });
   // With flights in the email, only unmistakable hotels, cars and liveaboards count alongside them.
-  const booking = parseBookingText(text, { today: referenceDate, strongOnly: flights.flights.length > 0 });
+  const booking = parseBookingText(text, { today: tripContext?.startDate || referenceDate, strongOnly: flights.flights.length > 0 });
   const items = [...flights.flights.map((flight) => ({ ...flight, reference: flights.reference })), ...booking.items];
   const issues = [...(flights.flights.length ? flights.issues : []), ...booking.issues];
   const local = { items, issues, source: 'device' };
@@ -31,7 +31,7 @@ export async function readBooking({ raw = '', pdfBase64 = '', signedIn = false, 
   let smartFailure = '';
   if (signedIn) {
     try {
-      const result = await smartImport({ text: text.slice(0, 60000), referenceDate });
+      const result = await smartImport({ text: text.slice(0, 60000), referenceDate, tripContext });
       if (result.items.length) return { ...result, source: 'ai' };
     } catch (error) {
       if (!items.length) throw error;

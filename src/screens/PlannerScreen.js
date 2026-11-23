@@ -621,7 +621,7 @@ function PlanDetail({ plan, planner, certifications, signedIn, page, isNewTrip, 
         source={booking?.source || ''}
         visible={Boolean(booking)}
       />
-      <ImportSheet onCancel={() => setImporting(false)} onResult={reviewImport} signedIn={signedIn} visible={importing} />
+      <ImportSheet onCancel={() => setImporting(false)} onResult={reviewImport} plan={plan} signedIn={signedIn} visible={importing} />
       <ImportReviewSheet issues={imported?.issues || []} onCancel={() => setImported(null)} onSave={addImported} plan={plan} review={imported?.review || null} source={imported?.source || ''} visible={Boolean(imported)} />
       <PolicyPicker coverageDate={plan.endDate || plan.startDate || todayString()} onAddNew={() => { setPickPolicy(false); setTimeout(() => setPolicyEditor({ policy: null, attach: true }), 450); }} onClose={() => setPickPolicy(false)} onPick={(policyId) => { save({ insuranceIds: [...plan.insuranceIds, policyId] }); setPickPolicy(false); }} policies={attachable} visible={pickPolicy} />
       <PolicyEditor

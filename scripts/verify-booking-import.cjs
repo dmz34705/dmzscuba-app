@@ -150,6 +150,10 @@ const R = loadSourceModule(path.join(root, 'features/planner/bookingImport/readB
   await assert.rejects(R.readBooking({ raw: 'hello', signedIn: true, today, smartImport: failing }), /offline/);
   await assert.rejects(R.readBooking({ pdfBase64: 'JVBERi0', signedIn: false, today, smartImport }), /PDF/);
   assert.equal((await R.readBooking({ pdfBase64: 'JVBERi0', signedIn: true, today, smartImport })).source, 'ai');
+  calls = [];
+  const tripContext = { startDate: '2026-12-05', endDate: '2026-12-12' };
+  await R.readBooking({ pdfBase64: 'JVBERi0', signedIn: true, today, tripContext, smartImport });
+  assert.deepEqual(calls[0].tripContext, tripContext, 'PDF imports include the selected trip, not only today.');
 
   console.log('Flight import checks passed: United, American HTML, Delta before-number layout with +1 arrival, Southwest .eml (quoted-printable), base64 day-first dates, honest failure on partial text, and on-device-first routing with smart-import fallback.');
 })().catch((error) => { console.error(error); process.exitCode = 1; });
@@ -300,3 +304,13 @@ Name of the Organizer: Blue Reef Fleet`;
 }
 
 console.log('LiveAboard.com voucher checks passed: labels above values, booking dates ignored, shared am/pm, nights-based return.');
+{
+  const voucher = 'Hotel: Iberostar\nDate created: October 15, 2026\nArrival: December 5, 2026\nDuration: 7 nights';
+  const result = B.parseBookingText(voucher, { today: '2026-12-05' });
+  assert.equal(result.items[0].startDate, '2026-12-05');
+  assert.equal(result.items[0].endDate, '2026-12-12');
+  const explicit = B.parseBookingText(voucher + '\nDeparture: December 14, 2026', { today: '2026-12-05' });
+  assert.equal(explicit.items[0].endDate, '2026-12-14');
+  assert.ok(!F.findDates('Date created: October 15, 2026', today).length);
+}
+console.log('Iberostar voucher arrival-date priority checks passed.');

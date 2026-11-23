@@ -41,7 +41,7 @@ export default function ImportReviewSheet({ plan, review, source = '', issues = 
   const [editing, setEditing] = useState(null); // row key
   useEffect(() => {
     if (!visible || !review) return;
-    setRows(review.rows); setSkipped(new Set()); setExtendOn(true); setEditing(null);
+    setRows(review.rows); setSkipped(new Set()); setExtendOn(!issues.length); setEditing(null);
   }, [review, visible]);
 
   const chosen = rows.filter((row) => !skipped.has(row.key));

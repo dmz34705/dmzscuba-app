@@ -43,10 +43,11 @@ export function itemsFromSmartImport(data) {
       item.type === 'flight' && (!item.from || !item.to) ? 'airports' : ''].filter(Boolean);
     return missing.length ? [`${name} is missing ${missing.join(' and ')}.`] : [];
   });
-  return { items, issues };
+  const serverIssues = Array.isArray(data?.issues) ? data.issues.filter((issue) => typeof issue === 'string').slice(0, 20).map((issue) => issue.slice(0, 300)) : [];
+  return { items, issues: [...new Set([...serverIssues, ...issues])] };
 }
 
-export async function smartImportBooking({ text = '', pdfBase64 = '', referenceDate = '' }) {
+export async function smartImportBooking({ text = '', pdfBase64 = '', referenceDate = '', tripContext }) {
   let token;
   try { token = await getAccessToken(); } catch { throw new BookingImportError('Sign in to your DMZ account to use smart import.', 'AUTH_REQUIRED'); }
   const controller = new AbortController();
@@ -60,7 +61,7 @@ export async function smartImportBooking({ text = '', pdfBase64 = '', referenceD
     response = await fetch(IMPORT_API_URL, {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'X-DMZ-Request-ID': requestId },
-      body: JSON.stringify({ text: text || undefined, pdfBase64: pdfBase64 || undefined, referenceDate: referenceDate || undefined }),
+      body: JSON.stringify({ text: text || undefined, pdfBase64: pdfBase64 || undefined, referenceDate: referenceDate || undefined, tripContext }),
       signal: controller.signal,
     });
     data = await response.json().catch(() => ({}));

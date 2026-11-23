@@ -68,7 +68,7 @@ export function bookingKinds(text, { strongOnly = false } = {}) {
   if (has(text, /\b(?:rental car|car rental|rent a car|vehicle|car class|car type)\b/i) && has(text, /\bpick[- ]?up\b/i) && has(text, /\b(?:drop[- ]?off|return)\b/i)) kinds.push('car');
   // A liveaboard's cabin check-in, "5 nights" and "hotel transfer" are not a hotel booking; with a
   // liveaboard, a stay needs a hotel actually named under its own label.
-  if (has(text, /\bcheck[- ]?in\b/i) && has(text, /\bcheck[- ]?out\b/i) && has(text, /\b(?:hotel|resort|room|nights?|guests?|property|villa|apartment|condo|suite)\b/i)
+  if (has(text, /\b(?:check[- ]?in|arriv(?:al|ial)(?: date)?)\b/i) && has(text, /\b(?:check[- ]?out|departure(?: date)?|\d{1,3}\s*nights?)\b/i) && has(text, /\b(?:hotel|resort|room|nights?|guests?|property|villa|apartment|condo|suite)\b/i)
     && !(kinds.includes('liveaboard') && !field(text, ['Hotel', 'Hotel name', 'Property', 'Accommodation', 'Resort']))) kinds.push('stay');
   if (kinds.length || strongOnly) return kinds;
   const kind = weakKind(text);
@@ -101,10 +101,12 @@ export function parseBookingText(input, { today, strongOnly = false } = {}) {
   let item;
 
   if (kind === 'stay') {
-    const checkIn = labelled(text, /\bcheck[- ]?in\b/i, tokens), checkOut = labelled(text, /\bcheck[- ]?out\b/i, tokens);
+    const checkIn = labelled(text, [/\bcheck[- ]?in(?: date)?\b/i, /\barriv(?:al|ial)(?: date)?\b/i], tokens);
+    const checkOut = labelled(text, [/\bcheck[- ]?out(?: date)?\b/i, /\bdeparture(?: date)?\b/i], tokens);
+    const nights = Number(/\b(\d{1,2})\s*nights?\b/i.exec(text)?.[1]) || 0;
     const title = field(text, 'Hotel|Property|Accommodation|Hotel name|Resort') || subjectName(text);
     item = { type: 'stay', title, provider: firstNamed(text, STAY_PLATFORMS), from: field(text, 'Address|Location', 160),
-      startDate: checkIn?.date || '', startTime: checkIn?.time || '', endDate: checkOut?.date || '', endTime: checkOut?.time || '',
+      startDate: checkIn?.date || '', startTime: checkIn?.time || '', endDate: checkOut?.date || (checkIn?.date && nights ? addDay(checkIn.date, nights) : ''), endTime: checkOut?.time || '',
       notes: field(text, 'Room(?: type)?|Room details', 80) };
   } else if (kind === 'car') {
     const pickUp = labelled(text, /\bpick[- ]?up\b(?!\s+location)/i, tokens), dropOff = labelled(text, /\b(?:drop[- ]?off|return)\b(?!\s+location)/i, tokens);

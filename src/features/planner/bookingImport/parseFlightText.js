@@ -65,7 +65,7 @@ export function findDates(text, today) {
   while ((m = numeric.exec(text))) push(m.index, withYear(Number(m[1]), Number(m[2]), Number(m[3]), today));
   // Overlapping matches ("Nov 7, 2026" also looks like "7, 2026") — keep the first at each spot.
   // Booking, payment and offer dates are paperwork, never travel: "Booking date 10 October 2025".
-  const paperwork = /\b(?:book(?:ing|ed)(?: date| on)?|reserv(?:ation|ed)(?: date| on)|received(?: on)?|paid(?: on)?|payment(?: date)?|issued?(?: date| on)?|purchase(?:d| date)?(?: on)?|valid until|expires?|sent|order date)\W*$/i;
+  const paperwork = /\b(?:date\s+(?:created|issued|printed)|creat(?:ed|ion)(?: date| on)?|printed(?: date| on)?|generated(?: date| on)?|invoice(?: date)?|book(?:ing|ed)(?: date| on)?|reserv(?:ation|ed)(?: date| on)|received(?: on)?|paid(?: on)?|payment(?: date)?|issued?(?: date| on)?|purchase(?:d| date)?(?: on)?|valid until|expires?|sent|order date)\W*$/i;
   return found.sort((a, b) => a.index - b.index)
     .filter((entry, i, all) => i === 0 || entry.index - all[i - 1].index > 3)
     .filter((entry) => !paperwork.test(text.slice(Math.max(0, entry.index - 40), entry.index)));
