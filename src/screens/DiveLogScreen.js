@@ -2114,6 +2114,9 @@ function DiveDetail({ dive, logs = [], primaryLog, units, onShowLog, onRemovePho
         <DetailRow label="Site" value={dive.site.name} />
         <DetailRow label="Location" value={[dive.site.location, dive.site.country].filter(Boolean).join(', ')} />
         <DetailRow label="Coordinates" value={formatCoordinates(dive.site.latitude, dive.site.longitude)} />
+        {['entry', 'exit', 'computer'].map((key) => dive.locations?.[key] ? <DetailRow key={key}
+          label={key === 'computer' ? 'Computer GPS' : `${key === 'entry' ? 'Entry' : 'Exit'} (${dive.locations[key].source === 'phone' ? 'phone observation' : 'GPS'})`}
+          value={`${formatCoordinates(dive.locations[key].latitude, dive.locations[key].longitude)}${dive.locations[key].accuracyMeters != null ? ` ±${Math.round(dive.locations[key].accuracyMeters)} m` : ''}`} /> : null)}
         <DetailRow label="Operator" value={dive.operator} />
         <DetailRow label="Buddies" value={dive.buddies.join(', ')} />
         <DetailRow label="Avg depth" value={water.avgDepthMeters != null ? formatDepth(water.avgDepthMeters, units.depthUnit) : ''} />
@@ -3265,13 +3268,13 @@ export default function DiveLogScreen({ appSettings = {}, onChangeSettings = () 
   const reviewRunningRef = useRef(false);
   const [reviewRetry, setReviewRetry] = useState(0);
 
-  const enqueueLocationSuggestions = useCallback(async () => {
+  const enqueueLocationSuggestions = useCallback(async ({ recheckSites = false } = {}) => {
     // Background delivery can be paused by iOS while the phone is stationary.
     // A fresh foreground point at download time gives the correlator a reliable
     // site/marina breadcrumb without widening its one-hour safety window.
     if (appSettings.locationLoggingEnabled) await captureCurrentLocationBreadcrumb();
     // Includes dive-site links for dives that already have coordinates, which need no phone location.
-    const suggestions = await getLocationSuggestions();
+    const suggestions = await getLocationSuggestions({ recheckSites });
     if (suggestions.length) setLocationSuggestionQueue(suggestions);
     else if (!appSettings.locationLoggingEnabled) {
       Alert.alert('Phone location logging is off', 'Enable location logging in Settings → Location to record locations for future dives.');
@@ -3279,7 +3282,7 @@ export default function DiveLogScreen({ appSettings = {}, onChangeSettings = () 
       const evidence = await getLocationRecordingSummary();
       Alert.alert('No location to link',
         (evidence.lastRecordedAt
-          ? `Latest saved phone location: ${new Date(evidence.lastRecordedAt).toLocaleString()}. No unhandled dive without coordinates has a location within one hour of its dive window.`
+          ? `Latest saved phone location: ${new Date(evidence.lastRecordedAt).toLocaleString()}. No additional site matches or unhandled breadcrumbs within one hour of a dive window were found.`
           : 'No phone locations have been recorded. A past dive location cannot be recovered from the phone’s current location.')
         + (!evidence.running || evidence.permission !== 'granted'
           ? '\nCheck Settings → Location and allow “Always” location access.' : ''));
@@ -3311,8 +3314,10 @@ export default function DiveLogScreen({ appSettings = {}, onChangeSettings = () 
       const where = [match.site.name, match.site.area].filter(Boolean).join(' · ');
       const why = match.reason === 'planned'
         ? `Your planned dive for this day${match.distanceMeters != null ? ` (phone ${distance(match.distanceMeters)} away)` : ''}.`
-        : `Your ${suggestion.type === 'location' ? 'phone was' : 'dive is'} ${distance(match.distanceMeters)} from this site${suggestion.type === 'location' ? `, ${timing}` : ''}.`;
-      const proof = suggestion.logged && suggestion.type === 'location' ? '\nDive computer + phone location: this will count as a verified dive.' : '';
+        : match.reason === 'territory'
+          ? `Suggested from the nearest site's inferred area (${distance(match.distanceMeters)} from its map pin). Nearby site areas meet between their pins; this is an estimate to review.`
+          : `Your ${suggestion.type === 'location' ? 'phone was' : 'dive is'} ${distance(match.distanceMeters)} from this site${suggestion.type === 'location' ? `, ${timing}` : ''}.`;
+      const proof = suggestion.logged && suggestion.type === 'location' && match.reason !== 'territory' ? '\nDive computer + phone location: this will count as a verified dive.' : '';
       const short = (name) => (name.length > 32 ? `${name.slice(0, 31)}…` : name);
       Alert.alert(
         suggestion.type === 'site' ? 'Link this dive to a site?' : 'Is this where you dived?',
@@ -4046,6 +4051,9 @@ export default function DiveLogScreen({ appSettings = {}, onChangeSettings = () 
             <Text style={styles.dlBannerCta}>View</Text>
           </Pressable>
         ) : null}
+
+        {view === 'list' && loaded ? <SecondaryButton label="Review dive site matches"
+          onPress={() => enqueueLocationSuggestions({ recheckSites: true })} /> : null}
 
         {view === 'list' && appSettings.locationLoggingEnabled ? (
           <Pressable style={styles.locationBanner} onPress={onOpenSettings}>

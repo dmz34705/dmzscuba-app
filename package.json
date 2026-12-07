@@ -39,6 +39,7 @@
     "react-native-webview": "13.16.1"
   },
   "scripts": {
+    "test:dive-day-locations": "node scripts/verify-dive-day-locations.cjs",
     "test:color-loss": "node scripts/verify-color-loss.cjs",
     "test:boyles-law": "node scripts/verify-boyles-law.cjs",
     "test:nitrox-analyzer": "node scripts/verify-nitrox-analyzer.cjs",

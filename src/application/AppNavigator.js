@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useState } from 'react';
-import { BackHandler, StyleSheet, View } from 'react-native';
+import { AppState, BackHandler, StyleSheet, View } from 'react-native';
 
 import { BottomTabBar } from '../components/AppShell';
 import { PageTransition } from '../components/Motion';
@@ -10,7 +10,7 @@ import useAtlasUpdates, { useAtlasSnapshot } from '../features/oceanAtlas/useAtl
 import FirstTimeSetup from '../features/onboarding/FirstTimeSetup';
 import { CURRENT_SETUP_VERSION } from '../lib/appSettings';
 import { createAccount, verifySignup } from '../lib/accountApi';
-import { ensureLocationTracking } from '../lib/locationLog/locationTrackingService';
+import { ensureLocationTracking, stopLocationTracking } from '../lib/locationLog/locationTrackingService';
 import AccountScreen from '../screens/AccountScreen';
 import BoylesLawScreen from '../screens/BoylesLawScreen';
 import ColorLossScreen from '../screens/ColorLossScreen';
@@ -61,8 +61,11 @@ export default function AppNavigator() {
   // registration while preserving the user's saved opt-in and iOS permission.
   // Reconcile the real task with that setting on every app launch.
   useEffect(() => {
-    if (!appSettings.loaded || !appSettings.settings.locationLoggingEnabled) return;
-    ensureLocationTracking().catch(() => {});
+    if (!appSettings.loaded) return;
+    const reconcile = () => (appSettings.settings.locationLoggingEnabled ? ensureLocationTracking() : stopLocationTracking()).catch(() => {});
+    reconcile();
+    const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') reconcile(); });
+    return () => subscription.remove();
   }, [appSettings.loaded, appSettings.settings.locationLoggingEnabled]);
 
   useEffect(() => {

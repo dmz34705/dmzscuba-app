@@ -1,3 +1,4 @@
+import { normalizeDiveLocations, mergeDiveLocations } from '../locationLog/diveLocations';
 // Dive logbook data model (schemaVersion 2).
 //
 // Framework-independent. Canonical storage units are SI: metres, seconds, °C,
@@ -383,6 +384,7 @@ export function normalizeDiveRecord(raw) {
     surfaceIntervalSeconds: clampNum(source.surfaceIntervalSeconds, 0, 7 * 24 * 60 * 60, null),
 
     site: normalizeSite(source.site),
+    locations: normalizeDiveLocations(source.locations),
     operator: str(source.operator, '').trim(),
     buddies: stringList(source.buddies),
 
@@ -544,6 +546,7 @@ export function normalizeComputerLog(raw) {
     diveMode: DIVE_MODES.includes(source.diveMode) ? source.diveMode : null,
     decoModel: normalizeDecoModel(source.decoModel),
 
+    locations: normalizeDiveLocations(source.locations),
     profile: normalizeProfile(source.profile),
     analytics: normalizeAnalytics(source.analytics),
     deviceMeta: normalizeDeviceMeta(source.deviceMeta),
@@ -604,6 +607,7 @@ export function normalizeDive(raw) {
     surfaceIntervalSeconds: clampNum(source.surfaceIntervalSeconds, 0, 7 * 24 * 60 * 60, null),
 
     site: normalizeSite(source.site),
+    locations: normalizeDiveLocations(source.locations),
     operator: str(source.operator, '').trim(),
     buddies: stringList(source.buddies),
 
@@ -683,6 +687,7 @@ export function surfaceLogOntoDive(dive, log) {
   const merged = { ...dive };
   for (const key of LOG_SUMMARY_FIELDS) merged[key] = log[key];
   merged.startTime = log.startTime;
+  merged.locations = mergeDiveLocations(dive.locations, log.locations);
   merged.water = { ...dive.water, ...log.water };
   // A water type the diver confirmed outranks the computer's salinity setting.
   if (dive.water?.typeConfirmed && dive.water?.type) {

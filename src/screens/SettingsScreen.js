@@ -1,3 +1,5 @@
+import Slider from '@react-native-community/slider';
+import { DIVE_DAY_LEVELS, DIVE_DAY_DURATIONS } from '../lib/locationLog/diveDay';
 import { useEffect, useState } from 'react';
 import { Alert, Modal, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 
@@ -6,12 +8,16 @@ import { SETTINGS_SECTIONS } from '../application/navigation';
 import { StatusBanner } from '../components/ScreenLayout';
 import { GroupedSection, NavigationRow, SecondaryButton } from '../components/Ui';
 import {
+  captureCurrentLocationBreadcrumb,
+  startDiveDay,
+  endDiveDay,
   ensureLocationTracking,
   getLocationTrackingStatus,
   getLocationRecordingSummary,
   startLocationTracking,
   stopLocationTracking,
 } from '../lib/locationLog/locationTrackingService';
+import { clearLocationPoints } from '../lib/locationLog/storage';
 import { colors, spacing } from '../theme';
 import { DEFAULT_PROFILE_COLORS } from '../lib/appSettings';
 import { restoreJsonBackup } from '../lib/diveLog/storage';
@@ -224,6 +230,26 @@ function LocationLoggingCard({ enabled, onChange }) {
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState('');
   const [recording, setRecording] = useState(null);
+  const [level, setLevel] = useState(1);
+  const [hours, setHours] = useState(8);
+  const [clock, setClock] = useState(Date.now());
+  useEffect(() => {
+    let active = true;
+    const refresh = () => { setClock(Date.now()); getLocationRecordingSummary().then((value) => { if (active) setRecording(value); }); };
+    const timer = setInterval(refresh, 15000);
+    return () => { active = false; clearInterval(timer); };
+  }, []);
+  const changeDiveDay = async (stop = false) => {
+    setPending(true);
+    setNotice('');
+    try {
+      if (stop) await endDiveDay();
+      else await startDiveDay(DIVE_DAY_LEVELS[level].key, hours);
+      setRecording(await getLocationRecordingSummary());
+    } catch (error) { setNotice(error.message || 'Could not change Dive Day recording.'); }
+    finally { setPending(false); }
+  };
+  const remaining = recording?.diveDay ? Math.max(0, Math.ceil((recording.diveDay.expiresAt - clock) / 60000)) : 0;
 
   useEffect(() => {
     let active = true;
@@ -305,7 +331,43 @@ function LocationLoggingCard({ enabled, onChange }) {
       {enabled && statusKnown && running ? (
         <Text style={styles.locationActive}>Background tracking is active.</Text>
       ) : null}
+      {enabled && running ? <View style={{ marginTop: spacing.md }}>
+        <SecondaryButton label="Record precise location now" disabled={pending} onPress={async () => {
+          setPending(true);
+          try {
+            const point = await captureCurrentLocationBreadcrumb({ precise: true });
+            setNotice(point ? `Location saved${point.accuracyMeters != null ? ` (reported accuracy ±${Math.round(point.accuracyMeters)} m)` : ''}.`
+              : 'No location fix available. Check permissions and try again outside.');
+            setRecording(await getLocationRecordingSummary());
+          } finally { setPending(false); }
+        }} />
+        <Text style={styles.settingTitle}>Dive Day recording</Text>
+        <Text style={styles.settingBody}>Temporarily record more precise, frequent locations. Your normal breadcrumb logging stays enabled afterward. Accuracy and delivery depend on your phone and permissions; iOS controls update timing.</Text>
+        <Text style={styles.settingTitle}>{DIVE_DAY_LEVELS[level].label}</Text>
+        <Slider minimumValue={0} maximumValue={2} step={1} value={level} onValueChange={setLevel}
+          disabled={pending} accessibilityLabel="Dive Day recording detail"
+          minimumTrackTintColor={colors.cyan} thumbTintColor={colors.cyan} />
+        <Text style={styles.settingBody}>{DIVE_DAY_LEVELS[level].description}</Text>
+        <Text style={styles.settingBody}>All three levels request precise fixes. More frequent updates use more battery.</Text>
+        <View style={styles.choices}>{DIVE_DAY_DURATIONS.map((duration) => <SecondaryButton key={duration} label={`${duration} hr`}
+          selected={hours === duration} disabled={pending} onPress={() => setHours(duration)} style={styles.choice} />)}</View>
+        <SecondaryButton label={remaining ? 'Apply and restart timer' : 'Start Dive Day'} disabled={pending} onPress={() => changeDiveDay()} />
+        {remaining ? <>
+          <Text accessibilityLiveRegion="polite" style={styles.locationActive}>{DIVE_DAY_LEVELS.find((item) => item.key === recording.diveDay.level)?.label} active · {Math.floor(remaining / 60)} hr {remaining % 60} min remaining</Text>
+          <SecondaryButton label="Stop Dive Day now" disabled={pending} onPress={() => changeDiveDay(true)} />
+        </> : null}
+        <Text style={styles.settingBody}>Returns to normal logging when the timer ends. If your phone pauses the app, this happens when recording resumes. Phone history stays on this device for up to 90 days; older points are trimmed as history fills. App backups may include it.</Text>
+      </View> : null}
       {notice ? <Text style={styles.locationNotice}>{notice}</Text> : null}
+      <SecondaryButton label="Delete saved phone locations" disabled={pending} onPress={() => Alert.alert(
+        'Delete phone location history?', 'This removes the phone breadcrumb history on this device. Locations already linked to dives stay in your logbook.',
+        [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete history', style: 'destructive', onPress: async () => {
+          setPending(true);
+          try { await clearLocationPoints(); setRecording(await getLocationRecordingSummary()); }
+          catch { setNotice('Could not delete saved locations. Please try again.'); }
+          finally { setPending(false); }
+        } }],
+      )} />
       {recording ? <Text style={styles.settingBody}>
         {recording.lastRecordedAt
           ? `${recording.pointCount} locations saved. Latest: ${new Date(recording.lastRecordedAt).toLocaleString()}.`

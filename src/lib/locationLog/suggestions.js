@@ -1,3 +1,4 @@
+import { phoneDiveEndpoints, normalizeFix } from './diveLocations';
 import { bestLocationForDive } from './correlate';
 import { matchOfflineDiveSite } from '../diveSites/offlineCatalog';
 
@@ -11,20 +12,26 @@ export function buildLocationSuggestions(points, dives, handledDiveIds = [], mat
     .filter((dive) => {
       if (!dive?.id || dive.deletedAt || handled.has(dive.id)) return false;
       if (!Array.isArray(dive.logIds) || !dive.logIds.length) return false;
+      if (dive.locations?.entry || dive.locations?.computer || dive.locations?.exit) return false;
       return !(Number.isFinite(dive.site?.latitude) && Number.isFinite(dive.site?.longitude));
     })
     .map((dive) => {
-      const point = bestLocationForDive(points, {
+      const endpoints = phoneDiveEndpoints(points, dive);
+      const entry = endpoints.entry;
+      const point = entry ? { t: entry.recordedAt, lat: entry.latitude, lon: entry.longitude, accuracyMeters: entry.accuracyMeters,
+        distanceMs: Math.abs(entry.recordedAt - Date.parse(dive.startTime)) } : bestLocationForDive(points, {
         startTime: dive.startTime,
         durationSeconds: dive.durationSeconds,
       });
       if (!point) return null;
       const siteMatch = matchOfflineDiveSite(point.lat, point.lon);
       // The planner's dive day, the diver's pinned sites and the Ocean Atlas catalog (see siteDives/siteMatch).
-      const match = matchSite ? matchSite({ latitude: point.lat, longitude: point.lon }, dive) : null;
+      const match = matchSite ? matchSite({ latitude: point.lat, longitude: point.lon, accuracyMeters: point.accuracyMeters }, dive) : null;
       return {
         id: `${dive.id}:${point.t}`,
         type: 'location',
+        locations: { ...endpoints, breadcrumb: normalizeFix({ latitude: point.lat, longitude: point.lon,
+          accuracyMeters: point.accuracyMeters, recordedAt: point.t, source: 'phone' }) },
         match,
         diveId: dive.id,
         diveStartTime: dive.startTime,
@@ -55,13 +62,15 @@ export function buildSiteLinkSuggestions(dives, handledDiveIds = [], matchSite =
   if (!matchSite) return [];
   const handled = new Set(Array.isArray(handledDiveIds) ? handledDiveIds : []);
   return (Array.isArray(dives) ? dives : [])
-    .filter((dive) => dive?.id && !dive.deletedAt && !handled.has(dive.id) && !dive.site?.siteId
-      && Number.isFinite(dive.site?.latitude) && Number.isFinite(dive.site?.longitude))
+    .filter((dive) => dive?.id && !dive.deletedAt && !handled.has(dive.id) && !dive.site?.siteId)
     .map((dive) => {
-      const match = matchSite({ latitude: dive.site.latitude, longitude: dive.site.longitude }, dive);
-      if (!match || (match.confidence !== 'high' && match.reason !== 'planned')) return null;
+      const recorded = dive.locations?.entry || dive.locations?.computer || dive.locations?.exit;
+      const point = Number.isFinite(dive.site?.latitude) && Number.isFinite(dive.site?.longitude) ? dive.site : recorded;
+      if (!point) return null;
+      const match = matchSite(point, dive);
+      if (!match || (match.confidence !== 'high' && match.reason !== 'planned' && match.reason !== 'territory' && !recorded)) return null;
       return { id: `${dive.id}:site:${match.site.id}`, type: 'site', diveId: dive.id, diveStartTime: dive.startTime, siteName: dive.site?.name || '',
-        match, latitude: dive.site.latitude, longitude: dive.site.longitude, distanceMs: null, logged: Array.isArray(dive.logIds) && dive.logIds.length > 0 };
+        match, latitude: point.latitude, longitude: point.longitude, distanceMs: null, logged: Array.isArray(dive.logIds) && dive.logIds.length > 0 };
     })
     .filter(Boolean)
     .sort((a, b) => String(a.diveStartTime).localeCompare(String(b.diveStartTime)));

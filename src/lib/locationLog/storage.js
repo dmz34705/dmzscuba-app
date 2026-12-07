@@ -13,12 +13,19 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 export const LOCATION_LOG_KEY = '@dmz-scuba/location-log-v1';
 export const LOCATION_SUGGESTION_HANDLED_KEY = '@dmz-scuba/location-suggestion-handled-v1';
 
-// A point is { t: <ms epoch>, lat, lon, accuracyMeters }. Kept as one JSON
-// blob (not one AsyncStorage key per point) — coarse background sampling
-// (a point every several hundred meters or tens of minutes) means even
-// 90 days of history is a few thousand small objects at most, well within a
-// single value's comfortable size, and it makes prune-by-age a single
-// read-filter-write instead of enumerating many keys.
+// Bound dense recording as well as age. Serialize mutations so foreground
+// captures cannot overwrite a concurrently delivered background batch.
+export const MAX_LOCATION_POINTS = 10000;
+const pendingWrites = new WeakMap();
+function updatePoints(storage, change) {
+  const previous = pendingWrites.get(storage) || Promise.resolve();
+  const next = previous.catch(() => {}).then(async () => {
+    const points = await loadLocationPoints(storage);
+    await saveLocationPoints(change(points).slice(-MAX_LOCATION_POINTS), storage);
+  });
+  pendingWrites.set(storage, next);
+  return next;
+}
 
 export async function loadLocationPoints(storage = AsyncStorage) {
   try {
@@ -35,29 +42,24 @@ async function saveLocationPoints(points, storage = AsyncStorage) {
   await storage.setItem(LOCATION_LOG_KEY, JSON.stringify(points));
 }
 
-/** Appends one sampled point and prunes anything older than `maxAgeMs`. */
-export async function appendLocationPoint(point, maxAgeMs, storage = AsyncStorage) {
-  if (!point || !Number.isFinite(point.lat) || !Number.isFinite(point.lon) || !Number.isFinite(point.t)) return;
-  const existing = await loadLocationPoints(storage);
+export async function appendLocationPoints(points, maxAgeMs, storage = AsyncStorage) {
+  const valid = points.filter((p) => p && Number.isFinite(p.lat) && Math.abs(p.lat) <= 90
+    && Number.isFinite(p.lon) && Math.abs(p.lon) <= 180 && Number.isFinite(p.t));
+  if (!valid.length) return;
   const cutoff = Date.now() - Math.max(0, maxAgeMs || 0);
-  const kept = maxAgeMs > 0 ? existing.filter((p) => p.t >= cutoff) : existing;
-  kept.push(point);
-  kept.sort((a, b) => a.t - b.t);
-  await saveLocationPoints(kept, storage);
+  return updatePoints(storage, (existing) => [...existing, ...valid]
+    .filter((p) => !(maxAgeMs > 0) || p.t >= cutoff).sort((a, b) => a.t - b.t));
 }
-
-/** Drops every point older than `maxAgeMs`. Safe to call opportunistically
- * (e.g. on app start) — a no-op if nothing has aged out. */
+export async function appendLocationPoint(point, maxAgeMs, storage = AsyncStorage) {
+  return appendLocationPoints([point], maxAgeMs, storage);
+}
 export async function pruneLocationPoints(maxAgeMs, storage = AsyncStorage) {
   if (!(maxAgeMs > 0)) return;
-  const existing = await loadLocationPoints(storage);
   const cutoff = Date.now() - maxAgeMs;
-  const kept = existing.filter((p) => p.t >= cutoff);
-  if (kept.length !== existing.length) await saveLocationPoints(kept, storage);
+  return updatePoints(storage, (points) => points.filter((p) => p.t >= cutoff));
 }
-
 export async function clearLocationPoints(storage = AsyncStorage) {
-  await storage.removeItem(LOCATION_LOG_KEY);
+  return updatePoints(storage, () => []);
 }
 
 export async function loadHandledLocationDiveIds(storage = AsyncStorage) {

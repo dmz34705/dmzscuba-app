@@ -1,3 +1,4 @@
+import { mergeDiveLocations } from '../../lib/locationLog/diveLocations';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { subscribeAccountData } from '../../lib/accountDataSync';
 
@@ -433,7 +434,7 @@ export default function useDiveLog() {
 
   // Downloaded dives without a location get the phone's breadcrumb (and the site it's at);
   // dives that already have coordinates but no linked site are offered the site they sit at.
-  const getLocationSuggestions = useCallback(async () => {
+  const getLocationSuggestions = useCallback(async ({ recheckSites = false } = {}) => {
     const [points, dives, handled, handledSites, matchSite] = await Promise.all([
       loadLocationPoints(),
       loadAll(),
@@ -442,7 +443,7 @@ export default function useDiveLog() {
       loadSiteMatcher().catch(() => null),
     ]);
     // Older dives are offered a few at a time, so a big logbook doesn't queue dozens of questions.
-    return [...buildLocationSuggestions(points, dives, handled, matchSite), ...buildSiteLinkSuggestions(dives, handledSites, matchSite).slice(-5)];
+    return [...buildLocationSuggestions(points, dives, handled, matchSite), ...buildSiteLinkSuggestions(dives, recheckSites ? [] : handledSites, matchSite).slice(-5)];
   }, []);
 
   // `accept`: true links the phone location (and `site`, a chosen match or alternative, if given).
@@ -455,15 +456,17 @@ export default function useDiveLog() {
       // The suggested site keeps its evidence (e.g. the plan); a chosen alternative is simply nearby.
       const match = !site ? null : site === suggestion.match ? suggestion.match : { ...site, reason: 'nearby', planId: '', alternatives: [] };
       const breadcrumb = suggestion.type === 'location' ? { distanceMs: suggestion.distanceMs } : null;
+      const hasCoordinates = Number.isFinite(current.site?.latitude) && Number.isFinite(current.site?.longitude);
       saved = await saveDive(touchRecord(normalizeDive({
         ...current,
+        locations: mergeDiveLocations(current.locations, suggestion.locations),
         site: match ? {
           ...current.site,
-          // Linked to a dive site: the site's name fills a blank one, and the pin sits on the site.
+          // Link identity without replacing recorded coordinates with a site centroid.
           name: String(current.site?.name || '').trim() || match.site.name,
           location: String(current.site?.location || '').trim() || (match.site.source === 'atlas' ? match.site.area || '' : ''),
-          latitude: match.site.latitude,
-          longitude: match.site.longitude,
+          latitude: hasCoordinates ? current.site.latitude : suggestion.latitude,
+          longitude: hasCoordinates ? current.site.longitude : suggestion.longitude,
           siteId: match.site.id,
           siteSource: match.site.source,
           verification: verificationFor(current, match, breadcrumb),

@@ -3,8 +3,11 @@
 // TaskManager callback — this module is the control surface the Settings
 // toggle drives.
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { activeDiveDay, createDiveDay, DIVE_DAY_KEY, locationTrackingOptions } from './diveDay';
+
 import { LOCATION_RETENTION_MS, LOCATION_TASK_NAME } from './backgroundTask';
-import { appendLocationPoint, loadLocationPoints } from './storage';
+import { appendLocationPoint, loadLocationPoints, pruneLocationPoints } from './storage';
 
 // Both expo-location and expo-task-manager eagerly call requireNativeModule()
 // the moment they're imported — not just when a function runs — so a build
@@ -26,24 +29,44 @@ try {
   TaskManager = null;
 }
 
-// A breadcrumb log for "which dive site was I near", not a fitness GPS
-// trail: coarse accuracy and a wide distance/time gate keep this cheap on
-// battery. A boat ride to a dive site or a drive to a new shore entry (both
-// well over 750m) still reliably produces a point; sitting at a dock for an
-// hour between dives does not spam the log.
-function trackingOptions() {
-  return {
-    accuracy: Location.Accuracy.Balanced,
-    distanceInterval: 250, // meters — retain a breadcrumb on arrival at a quarry
-    timeInterval: 20 * 60 * 1000, // ms — Android only, iOS paces off distance/activity instead
-    pausesUpdatesAutomatically: false, // keep delivery eligible during stationary shore dives
-    showsBackgroundLocationIndicator: false,
-    activityType: Location.ActivityType.Other,
-    foregroundService: {
-      notificationTitle: 'DMZ Scuba',
-      notificationBody: 'Logging coarse location to suggest dive site locations later.',
-    },
-  };
+let expiryTimer = null;
+export async function getDiveDaySession() {
+  try { return JSON.parse(await AsyncStorage.getItem(DIVE_DAY_KEY) || 'null'); }
+  catch { return null; }
+}
+async function trackingOptions() {
+  const session = activeDiveDay(await getDiveDaySession());
+  clearTimeout(expiryTimer);
+  if (session) expiryTimer = setTimeout(() => { endDiveDay().catch(() => {}); }, Math.min(session.expiresAt - Date.now(), 86400000));
+  return locationTrackingOptions(Location, session);
+}
+export async function startDiveDay(level, hours) {
+  const status = await getLocationTrackingStatus();
+  if (!status.running || status.permission !== 'granted' || !status.servicesEnabled) throw new Error('Enable location logging with background access first.');
+  const session = createDiveDay(level, hours);
+  const previous = await getDiveDaySession();
+  await AsyncStorage.setItem(DIVE_DAY_KEY, JSON.stringify(session));
+  try {
+    await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, await trackingOptions());
+    return session;
+  } catch (error) {
+    if (previous) await AsyncStorage.setItem(DIVE_DAY_KEY, JSON.stringify(previous));
+    else await AsyncStorage.removeItem(DIVE_DAY_KEY);
+    await ensureLocationTracking();
+    throw error;
+  }
+}
+export async function endDiveDay() {
+  clearTimeout(expiryTimer);
+  await AsyncStorage.removeItem(DIVE_DAY_KEY);
+  // Never resurrect tracking after the main toggle has been switched off.
+  if (await isLocationTrackingRunning()) await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, await trackingOptions());
+}
+// Called on background delivery and foreground resume. No JS timer is assumed
+// to execute while iOS has suspended the app.
+export async function reconcileDiveDayExpiry() {
+  const session = await getDiveDaySession();
+  if (session && !activeDiveDay(session)) await endDiveDay();
 }
 
 /** False in Expo Go / web, or if this build predates the native module being linked. */
@@ -105,12 +128,13 @@ export async function getLocationTrackingStatus() {
  * background access.
  */
 export async function ensureLocationTracking() {
+  await pruneLocationPoints(LOCATION_RETENTION_MS).catch(() => {});
   const status = await getLocationTrackingStatus();
   if (!status.available || status.permission !== 'granted' || !status.servicesEnabled) {
     return { ...status, started: status.running };
   }
   try {
-    await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, trackingOptions());
+    await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, await trackingOptions());
     return { ...status, running: true, started: true };
   } catch {
     return { ...status, running: false, started: false };
@@ -123,14 +147,14 @@ export async function ensureLocationTracking() {
  * while the one-hour correlation window still prevents a later point at home
  * from being attached to an old dive.
  */
-export async function captureCurrentLocationBreadcrumb() {
+export async function captureCurrentLocationBreadcrumb({ precise = false } = {}) {
   if (!Location) return null;
   try {
     const permission = await Location.getForegroundPermissionsAsync();
     if (permission.status !== 'granted') return null;
     let timer;
     const location = await Promise.race([
-      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+      Location.getCurrentPositionAsync({ accuracy: precise ? Location.Accuracy.High : Location.Accuracy.Balanced }),
       new Promise((resolve) => { timer = setTimeout(() => resolve(null), 12000); }),
     ]).finally(() => clearTimeout(timer));
     if (!location?.coords) return null;
@@ -149,10 +173,11 @@ export async function captureCurrentLocationBreadcrumb() {
 
 /** Evidence of recorded points, rather than only task registration status. */
 export async function getLocationRecordingSummary() {
-  const [status, points] = await Promise.all([getLocationTrackingStatus(), loadLocationPoints()]);
+  const [status, points, session] = await Promise.all([getLocationTrackingStatus(), loadLocationPoints(), getDiveDaySession()]);
   const latest = points.reduce((value, point) => Math.max(value, point.t || 0), 0);
   return {
     ...status,
+    diveDay: activeDiveDay(session),
     pointCount: points.length,
     lastRecordedAt: latest ? new Date(latest).toISOString() : null,
   };
@@ -178,7 +203,7 @@ export async function startLocationTracking() {
   const permission = await requestLocationPermissions();
   if (permission !== 'granted') return { started: false, permission };
   try {
-    await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, trackingOptions());
+    await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, await trackingOptions());
     return { started: true, permission };
   } catch {
     return { started: false, permission };
@@ -186,6 +211,8 @@ export async function startLocationTracking() {
 }
 
 export async function stopLocationTracking() {
+  clearTimeout(expiryTimer);
+  await AsyncStorage.removeItem(DIVE_DAY_KEY);
   if (!Location) return;
   try {
     if (await isLocationTrackingRunning()) {

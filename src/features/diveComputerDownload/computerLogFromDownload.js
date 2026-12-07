@@ -1,3 +1,4 @@
+import { normalizeFix } from '../../lib/locationLog/diveLocations';
 // Pure mapping from libdivecomputer's parsed dive (the native bridge's
 // `onDownloadDive` event) to a ComputerLog partial for the logbook store.
 // No React, no native — unit-tested in Node.
@@ -179,6 +180,12 @@ export function computerLogFromDownload(raw) {
       serial: source.serial ? String(source.serial) : '',
     },
     fingerprint: typeof source.fingerprint === 'string' ? source.fingerprint : null,
+    // DC_FIELD_LOCATION is a generic fix, never fabricated into two endpoints.
+    locations: {
+      entry: normalizeFix(source.entryLocation || source.locations?.entry),
+      exit: normalizeFix(source.exitLocation || source.locations?.exit),
+      computer: normalizeFix(source.location || source.locations?.computer),
+    },
     reportedStartTime,
     timezoneOffsetMinutes: tz === null ? null : Math.round(tz / 60),
     durationSeconds,

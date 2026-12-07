@@ -143,6 +143,11 @@ export function fuseComputerLogs(logs) {
     decoModel: first.decoModel,
     profile: { sampleIntervalSeconds: median(deltas), samples, events },
     analytics,
+    locations: {
+      entry: first.locations?.entry,
+      exit: last.locations?.exit,
+      computer: sorted.find((log) => log.locations?.computer)?.locations.computer,
+    },
     deviceMeta: first.deviceMeta,
     splitOf: null,
     fusedFrom: sorted.length,

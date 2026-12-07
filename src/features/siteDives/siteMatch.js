@@ -7,6 +7,10 @@
 
 export const NEAR_MY_SITE_METERS = 500;
 export const NEAR_ATLAS_SITE_METERS = 400;
+// Bounded nearest-site cells (implicit Voronoi borders) fill gaps between
+// neighboring sites. These are inferred areas, not surveyed reef boundaries.
+export const SITE_TERRITORY_LIMIT_METERS = 2000;
+const SITE_NEIGHBOR_LIMIT_METERS = 4000;
 export const PLAN_REACH_METERS = 25000;
 export const PLAN_CLOSE_METERS = 2000;
 // Another site this much further away still counts as a real alternative worth offering.
@@ -45,12 +49,13 @@ export function matchDiveSite(point, dive, { plans = [], mySites = [], sites = [
     .filter(({ distance }) => distance != null && distance <= PLAN_REACH_METERS)
     .sort((a, b) => a.distance - b.distance)[0];
 
-  const nearby = [
+  const candidates = [
     ...mySites.map((site) => ({ site, source: 'mine', radius: NEAR_MY_SITE_METERS })),
     ...sites.map((site) => ({ site, source: 'atlas', radius: NEAR_ATLAS_SITE_METERS })),
   ].map((entry) => ({ ...entry, distance: distanceMeters(point, entry.site) }))
-    .filter(({ distance, radius }) => distance != null && distance <= radius)
-    .sort((a, b) => a.distance - b.distance || (a.source === 'mine' ? -1 : 1));
+    .filter(({ distance }) => distance != null && distance <= SITE_TERRITORY_LIMIT_METERS + SITE_NEIGHBOR_LIMIT_METERS)
+    .sort((a, b) => a.distance - b.distance || (a.source === b.source ? String(a.site.id).localeCompare(String(b.site.id)) : a.source === 'mine' ? -1 : 1));
+  const nearby = candidates.filter(({ distance, radius }) => distance <= radius);
 
   if (planned) {
     const { plan, distance } = planned;
@@ -59,7 +64,20 @@ export function matchDiveSite(point, dive, { plans = [], mySites = [], sites = [
       confidence: distance <= PLAN_CLOSE_METERS ? 'high' : 'medium',
       alternatives: nearby.filter((entry) => entry.site.id !== site.id).slice(0, 2).map((entry) => asCandidate(entry.site, entry.source, entry.distance)) };
   }
-  if (!nearby.length) return null;
+  if (!nearby.length) {
+    const best = candidates[0];
+    if (!best || best.distance > SITE_TERRITORY_LIMIT_METERS) return null;
+    // Require a neighboring, distinct mapped site. Isolated sites keep their
+    // existing radius; the inference cannot grow indefinitely into open water.
+    const neighbor = candidates.find((entry) => entry.site.id !== best.site.id
+      && distanceMeters(best.site, entry.site) > 50
+      && distanceMeters(best.site, entry.site) <= SITE_NEIGHBOR_LIMIT_METERS);
+    if (!neighbor) return null;
+    const margin = Math.max(ALTERNATIVE_MARGIN_METERS, Math.min(500, point.accuracyMeters || 0));
+    return { ...asCandidate(best.site, best.source, best.distance), reason: 'territory', confidence: 'medium',
+      alternatives: candidates.filter((entry) => entry.site.id !== best.site.id && entry.distance <= SITE_TERRITORY_LIMIT_METERS
+        && entry.distance <= best.distance + margin).slice(0, 2).map((entry) => asCandidate(entry.site, entry.source, entry.distance)) };
+  }
   const [best, ...rest] = nearby;
   const close = rest.filter((entry) => entry.distance <= best.distance + ALTERNATIVE_MARGIN_METERS);
   return { ...asCandidate(best.site, best.source, best.distance), reason: 'nearby',
@@ -72,7 +90,7 @@ export function matchDiveSite(point, dive, { plans = [], mySites = [], sites = [
 export function verificationFor(dive, match, breadcrumb, now = new Date()) {
   const methods = [];
   if (Array.isArray(dive?.logIds) && dive.logIds.length) methods.push('computer');
-  const nearSite = match && match.distanceMeters != null && match.distanceMeters <= (match.reason === 'planned' ? PLAN_REACH_METERS : NEAR_MY_SITE_METERS);
+  const nearSite = match && match.reason !== 'territory' && match.distanceMeters != null && match.distanceMeters <= (match.reason === 'planned' ? PLAN_REACH_METERS : NEAR_MY_SITE_METERS);
   if (breadcrumb && Number.isFinite(breadcrumb.distanceMs) && breadcrumb.distanceMs <= BREADCRUMB_WINDOW_MS && nearSite) methods.push('location');
   if (match?.reason === 'planned') methods.push('plan');
   return {

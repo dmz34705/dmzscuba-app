@@ -1,3 +1,4 @@
+import { mergeDiveLocations } from '../locationLog/diveLocations';
 // AsyncStorage persistence for the dive logbook (schemaVersion 2).
 //
 // Layout:
@@ -436,11 +437,13 @@ export async function mergeDives(keepDiveId, fromDiveIds, { correction = null } 
   const logIds = new Set(keep.logIds);
   let mergedPhotos = [...(keep.photos || [])];
   let mergedSite = { ...keep.site };
+  let mergedLocations = keep.locations;
   for (const fromId of fromDiveIds) {
     if (fromId === keepDiveId) continue;
     // eslint-disable-next-line no-await-in-loop
     const from = await loadDive(fromId, storage);
     if (!from || from.deletedAt) continue;
+    mergedLocations = mergeDiveLocations(mergedLocations, from.locations);
     mergedPhotos = [...mergedPhotos, ...dedupePhotoAssets(from.photos || [], mergedPhotos).assets];
     const keepHasCoordinates = Number.isFinite(mergedSite.latitude) && Number.isFinite(mergedSite.longitude);
     const fromHasCoordinates = Number.isFinite(from.site?.latitude) && Number.isFinite(from.site?.longitude);
@@ -486,6 +489,7 @@ export async function mergeDives(keepDiveId, fromDiveIds, { correction = null } 
     ...keep,
     photos: mergedPhotos,
     site: mergedSite,
+    locations: mergedLocations,
     logIds: [...logIds],
     source: keep.source === 'manual' ? 'mixed' : keep.source,
   });

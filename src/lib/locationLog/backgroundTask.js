@@ -5,7 +5,7 @@
 // be registered by the time that happens. Imported once from index.js,
 // before anything else.
 
-import { appendLocationPoint, pruneLocationPoints } from './storage';
+import { appendLocationPoints, pruneLocationPoints } from './storage';
 
 // expo-task-manager's own JS eagerly calls requireNativeModule('ExpoTaskManager')
 // the moment it's imported (confirmed in its source) — not just when a
@@ -37,23 +37,16 @@ if (TaskManager) {
       console.log('[location-log] background task error:', error.message);
       return;
     }
+    // Resolve lazily to avoid the service/task registration import cycle.
+    await require('./locationTrackingService').reconcileDiveDayExpiry().catch(() => {});
     const locations = data?.locations || [];
-    for (const location of locations) {
-      if (!location?.coords) continue;
-      // eslint-disable-next-line no-await-in-loop
-      await appendLocationPoint(
-        {
-          t: location.timestamp,
-          lat: location.coords.latitude,
-          lon: location.coords.longitude,
-          accuracyMeters: Number.isFinite(location.coords.accuracy) ? location.coords.accuracy : null,
-        },
-        LOCATION_RETENTION_MS,
-      );
-    }
+    await appendLocationPoints(locations.filter((location) => location?.coords).map((location) => ({
+      t: location.timestamp, lat: location.coords.latitude, lon: location.coords.longitude,
+      accuracyMeters: Number.isFinite(location.coords.accuracy) ? location.coords.accuracy : null,
+    })), LOCATION_RETENTION_MS);
     // Opportunistic: prune on every delivery rather than adding a separate
     // scheduled job just for cleanup — appendLocationPoint already prunes on
     // every call, this only matters on days with zero movement/updates.
-    await pruneLocationPoints(LOCATION_RETENTION_MS);
+    if (!locations.length) await pruneLocationPoints(LOCATION_RETENTION_MS);
   });
 }
