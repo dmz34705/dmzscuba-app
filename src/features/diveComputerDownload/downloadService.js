@@ -17,6 +17,7 @@ import {
   loadFingerprint,
   loadIndex,
   loadKnownDevices,
+  forgetKnownDevice,
   loadKnownModel,
   rebuildIndex,
   saveFingerprint,
@@ -38,6 +39,7 @@ import {
   waitForPoweredOn,
 } from './diveComputerBle';
 import { abortDownload, primePairing, runDeviceSetup, runDownload, runShearwaterScan, runSuuntoExplore, runTimeSync } from './downloadRunner';
+import { canConnectComputer } from './deviceSelection';
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -56,6 +58,8 @@ let state = {
   supported: isBleSupported,
   status: 'idle', // idle | scanning | connecting | connected | downloading | done | error
   devices: [],
+  savedDevices: [],
+  savedDevicesLoaded: false,
   connectedDevice: null,
   progress: null, // { current, maximum }
   summary: null, // { downloaded, saved, merged, duplicate, failed }
@@ -120,6 +124,7 @@ export function clearLog() {
 
 let manager = null;
 let scanTimer = null;
+let scanEpoch = 0;
 let seen = new Map();
 let device = null; // the connected react-native-ble-plx Device
 let disconnectSub = null; // onDeviceDisconnected subscription for `device`
@@ -185,15 +190,45 @@ function refreshDevice(deviceId, timeoutMs = 4000) {
 }
 
 export function stopScan() {
+  scanEpoch += 1;
   clearTimeout(scanTimer);
   try { manager?.stopDeviceScan(); } catch { /* no-op */ }
   if (state.status === 'scanning') set({ status: 'idle' });
 }
 
-export async function scan() {
+export async function refreshSavedDevices() {
+  try {
+    const savedDevices = await loadKnownDevices();
+    set({ savedDevices, savedDevicesLoaded: true });
+    return savedDevices;
+  } catch {
+    set({ error: 'Could not load saved computers. Try opening this screen again.', status: 'error' });
+    return null;
+  }
+}
+
+export async function forgetDevice(id) {
+  if (state.status === 'connecting' || state.connectedDevice) return;
+  stopScan();
+  try {
+    await forgetKnownDevice(id);
+    await refreshSavedDevices();
+    set({ devices: state.devices.filter((d) => d.id !== id) });
+  } catch {
+    set({ error: 'Could not remove this saved computer. Please try again.', status: 'error' });
+  }
+}
+
+export async function scan({ mode = 'saved' } = {}) {
+  if (state.status === 'connecting' || state.connectedDevice) return;
+  stopScan();
+  const epoch = scanEpoch;
   ensureManager();
   set({ error: '', summary: null, devices: [], baselineKnown: false });
   seen = new Map();
+  const known = await refreshSavedDevices();
+  if (!known || epoch !== scanEpoch) return;
+  const knownIds = new Set(known.map((d) => d.id));
 
   if (!manager) {
     set({ error: 'This build does not include Bluetooth support.', status: 'error' });
@@ -214,31 +249,17 @@ export async function scan() {
     return;
   }
 
+  if (epoch !== scanEpoch) return;
   await releaseStaleConnections();
+  if (epoch !== scanEpoch) return;
 
   set({ status: 'scanning' });
-  log('scanning for dive computers…');
+  log(mode === 'pair' ? 'scanning for new dive computers to pair…' : 'looking for saved dive computers…');
 
-  // A bonded dive computer can fail to reappear in live discovery at all (the
-  // same iOS/CoreBluetooth behavior releaseStaleConnections works around, or a
-  // peripheral that stops general advertising once bonded). Offer any
-  // previously-connected computer as a reconnect option alongside whatever the
-  // live scan finds, rather than requiring it to be rediscovered.
-  loadKnownDevices().then((known) => {
-    for (const k of known) {
-      if (seen.has(k.id)) continue; // live scan already found it — that data wins
-      seen.set(k.id, { id: k.id, name: k.name, rssi: null, isLikely: looksLikeDiveComputer(k.name), remembered: true });
-    }
-    if (known.length) {
-      set({
-        devices: [...seen.values()].sort(
-          (a, b) => Number(b.isLikely) - Number(a.isLikely) || (b.rssi ?? -999) - (a.rssi ?? -999),
-        ),
-      });
-    }
-  }).catch(() => {});
-
+  // Discovery never connects. Saved computers remain available in the UI even
+  // when bonded peripherals do not advertise; only explicit pairing sees others.
   manager.startDeviceScan(null, { allowDuplicates: false }, (scanError, found) => {
+    if (epoch !== scanEpoch) return;
     if (scanError) {
       set({ error: scanError.message || 'Bluetooth scan failed.', status: 'error' });
       stopScan();
@@ -246,6 +267,7 @@ export async function scan() {
     }
     const name = found?.name || found?.localName;
     if (!found || !name) return;
+    if (mode !== 'pair' && !knownIds.has(found.id)) return;
     seen.set(found.id, {
       id: found.id,
       name,
@@ -254,20 +276,30 @@ export async function scan() {
       serviceHint: labelForKnownService(found),
     });
     set({
-      devices: [...seen.values()].sort(
-        (a, b) => Number(b.isLikely) - Number(a.isLikely) || (b.rssi ?? -999) - (a.rssi ?? -999),
-      ),
+      devices: [...seen.values()],
     });
   });
   scanTimer = setTimeout(stopScan, SCAN_DURATION_MS);
 }
 
 export async function connect(deviceId, meta = {}) {
+  if (state.status === 'connecting' || state.connectedDevice) return;
   ensureManager();
   if (!manager) return;
   stopScan();
   clearDisconnectWatch();
   set({ error: '', status: 'connecting' });
+
+  const saved = await refreshSavedDevices();
+  if (!saved) return;
+  if (!canConnectComputer(deviceId, saved, meta.pairingConfirmed === true)) {
+    set({ status: 'error', error: 'Use Pair a new computer to connect to an unsaved dive computer.' });
+    return;
+  }
+  if (!(await ensureBlePermissions()) || !(await waitForPoweredOn(manager))) {
+    set({ status: 'error', error: 'Allow Bluetooth for DMZ Scuba and turn Bluetooth on, then try again.' });
+    return;
+  }
 
   const suunto = looksLikeSuunto(meta.name || '');
   const maxAttempts = 3;
@@ -310,7 +342,12 @@ export async function connect(deviceId, meta = {}) {
       });
       log('connected');
       refreshBaseline(resolvedName);
-      saveLastDeviceId(resolvedName, ready.id).catch(() => {});
+      try {
+        await saveLastDeviceId(resolvedName, ready.id);
+        await refreshSavedDevices();
+      } catch {
+        set({ error: 'Connected, but this computer could not be saved. Reconnect before leaving this screen to try again.' });
+      }
 
       // Suunto EON/D5 in particular are known to drop the link on their own
       // (see primePairing above) — without watching for that, our state kept

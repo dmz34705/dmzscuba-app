@@ -23,8 +23,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
 import * as MediaLibrary from 'expo-media-library/legacy';
-import Svg, { Circle, Line, Path, Text as SvgText } from 'react-native-svg';
+import Svg, { Circle, Defs, LinearGradient as SvgGradient, Stop, Line, Path, Text as SvgText } from 'react-native-svg';
 
+import DiveAtlasCard from '../features/diveLocation/DiveAtlasCard';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { catalogSite } from '../features/oceanAtlas/catalog';
+import { destinationProfile } from '../features/oceanAtlas/destinationProfiles';
 import AtlasLocationPicker from '../features/diveLocation/AtlasLocationPicker';
 import { editedDiveSite } from '../features/diveLocation/manualLocation';
 
@@ -1394,13 +1398,32 @@ function TripDebriefCard({ debrief, units }) {
   );
 }
 
-function TripDetailView({ trip, units, getDive, onOpenDive, allRows, manualBaseline }) {
+const TRIP_NAME_PREFIX = '@dmz-scuba/trip-name/v1/';
+
+function tripDestination(row) {
+  const linked = row.siteId ? catalogSite(row.siteId) : null;
+  const latitude = row.siteLatitude ?? linked?.latitude;
+  const longitude = row.siteLongitude ?? linked?.longitude;
+  if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
+    const profile = destinationProfile({ latitude, longitude });
+    if (profile) return profile.name;
+  }
+  return (row.siteLocation || linked?.region || linked?.country || '').split(',')[0].trim();
+}
+
+function TripDetailView({ trip, renameTrip, namesLoaded, units, getDive, onOpenDive, allRows, manualBaseline }) {
   const [fullRows, setFullRows] = useState(null);
+  const [nameDraft, setNameDraft] = useState(null);
+  const [savingName, setSavingName] = useState(false);
+  const [sharingTrip, setSharingTrip] = useState(false);
+  const [tripPhotos, setTripPhotos] = useState([]);
   const [matchedPlan, setMatchedPlan] = useState(null);
   useEffect(() => {
     let active = true;
     setFullRows(null);
     setMatchedPlan(null);
+    setTripPhotos([]);
+    setSharingTrip(false);
     if (!trip) return () => { active = false; };
     Promise.all([
       Promise.all(trip.rows.map((row) => getDive(row.id))),
@@ -1411,12 +1434,24 @@ function TripDetailView({ trip, units, getDive, onOpenDive, allRows, manualBasel
         setFullRows(bundles.map((bundle, index) => (
           bundle?.dive ? indexRowFromDive(bundle.dive, bundle.logs) : trip.rows[index]
         )));
+        setTripPhotos(bundles.flatMap(bundle => bundle?.dive?.photos || []).filter(photo => photo?.uri));
         setMatchedPlan(matchPlanToTrip(trip, planner.plans));
       })
       .catch(() => { if (active) setFullRows(trip.rows); });
     return () => { active = false; };
   }, [getDive, trip]);
   if (!trip) return null;
+  const saveName = async (value) => {
+    setSavingName(true);
+    try {
+      await renameTrip(trip, value.trim());
+      setNameDraft(null);
+    } catch {
+      Alert.alert('Could not save trip name', 'Please try again.');
+    } finally {
+      setSavingName(false);
+    }
+  };
   const statRows = fullRows || trip.rows;
   const stats = computeDiveLogStats(statRows);
   const trends = computeDiveTrends(statRows);
@@ -1426,8 +1461,28 @@ function TripDetailView({ trip, units, getDive, onOpenDive, allRows, manualBasel
       <View style={styles.tripDetailHead}>
         <Text style={styles.tripDate}>{formatTripDateRange(trip.startTime, trip.endTime)}</Text>
         <Text style={styles.tripDetailTitle}>{trip.name}</Text>
+        {nameDraft === null ? <SecondaryButton label="Rename trip" disabled={!namesLoaded} onPress={() => setNameDraft(trip.name)} /> : <>
+          <TextInput accessibilityLabel="Trip name" autoFocus maxLength={72} style={{ color: colors.text, padding: 12, fontSize: 18 }} value={nameDraft} onChangeText={setNameDraft} placeholder={trip.suggestedName} placeholderTextColor={colors.muted} />
+          <PrimaryButton label="Save name" disabled={savingName || !nameDraft.trim()} onPress={() => saveName(nameDraft)} />
+          <SecondaryButton label={'Use suggestion · ' + trip.suggestedName} disabled={savingName} onPress={() => saveName('')} />
+          <SecondaryButton label="Cancel" disabled={savingName} onPress={() => setNameDraft(null)} />
+        </>}
         <Text style={styles.tripMeta}>{`${trip.rows.length} ${trip.rows.length === 1 ? 'dive' : 'dives'} across ${trip.diveDays} ${trip.diveDays === 1 ? 'day' : 'days'}`}</Text>
       </View>
+      <PrimaryButton label="Share trip" onPress={() => setSharingTrip(true)} disabled={!fullRows} />
+      {sharingTrip ? <DiveShareCardScreen onClose={() => setSharingTrip(false)} trip={{
+        title: trip.name, date: formatTripDateRange(trip.startTime, trip.endTime), days: trip.diveDays,
+        photos: [...new Map(tripPhotos.map(photo => [photo.uri, photo])).values()],
+        depths: [...statRows].sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime)).map(row => row.maxDepthMeters),
+        sites: [...new Set(statRows.map(row => row.siteName).filter(name => name && name !== trip.name))].slice(0, 3).join('  ·  '),
+        metrics: [
+          ['DIVES', String(trip.rows.length)],
+          ...(stats.totalBottomTimeSeconds > 0 ? [['BOTTOM TIME', formatDuration(stats.totalBottomTimeSeconds)]] : []),
+          ...(stats.deepestMeters > 0 ? [['MAX DEPTH', formatDepth(stats.deepestMeters, units.depthUnit)]] : []),
+          ...(trip.siteCount ? [['SITES', String(trip.siteCount)]] : []),
+          ...(stats.longestSeconds ? [['LONGEST DIVE', formatDuration(stats.longestSeconds)]] : []),
+        ],
+      }} /> : null}
       {fullRows ? (
         <>
           <TripDebriefCard debrief={debrief} units={units} />
@@ -1857,7 +1912,8 @@ function temperatureSummary(water, samples) {
   };
 }
 
-function DiveHero({ dive }) {
+function DiveHero({ dive, samples, values, compact, onShare, depthUnit }) {
+  const trace = useMemo(() => !compact && samples.length > 1 ? buildLogProfileGeometry(samples, 340, 98, {}) : null, [compact, samples]);
   const location = [dive.site.location, dive.site.country].filter(Boolean).join(', ');
   const dateTime = [formatDate(dive.startTime), formatTimeOfDay(dive.startTime)].filter(Boolean).join('  ·  ');
   // Without a site name, the date and time become the title itself instead
@@ -1865,19 +1921,62 @@ function DiveHero({ dive }) {
   // rather than repeating the date/time it would otherwise duplicate.
   const title = dive.site.name || dateTime || 'Unnamed dive';
   const meta = dive.site.name ? [dateTime, location].filter(Boolean).join('  ·  ') : location;
+  if (compact) return <Card style={styles.diveHero}>
+    <Text style={styles.diveHeroEyebrow}>{dive.number != null ? 'DIVE ' + dive.number : 'DIVE LOG'}</Text>
+    <Text style={styles.diveHeroTitle}>{title}</Text>
+    {meta ? <Text style={styles.diveHeroMeta}>{meta}</Text> : null}
+  </Card>;
+  const cover = dive.photos?.find(photo => photo?.uri)?.uri;
+  const peak = trace?.points?.reduce((best, point) => !best || point.depth > best.depth ? point : best, null);
+  const gold = '#FFD495';
   return (
-    <Card style={styles.diveHero}>
-      <Text style={styles.diveHeroEyebrow}>
-        {dive.number != null ? `DIVE ${dive.number}` : 'DIVE LOG'}
-      </Text>
-      <Text style={styles.diveHeroTitle}>{title}</Text>
-      {meta ? <Text style={styles.diveHeroMeta}>{meta}</Text> : null}
-    </Card>
+    <LinearGradient colors={['#185368', '#082837', '#061722']} style={styles.divePoster}>
+      <View style={{ minHeight: cover ? 192 : 116, justifyContent: 'space-between' }}>
+        {cover ? <Image accessible={false} source={{ uri: cover }} style={StyleSheet.absoluteFill} resizeMode="cover" /> : null}
+        <LinearGradient style={StyleSheet.absoluteFill} colors={cover ? ['#03121dbb', '#03121d44', '#082837fa', '#082837'] : ['#05324422', '#082837']} />
+        <View style={styles.posterBar}>
+          <Text style={styles.posterBadge}>{dive.number != null ? 'DIVE  /  ' + String(dive.number).padStart(3, '0') : 'DIVE LOG'}</Text>
+          {onShare ? <Pressable accessibilityRole="button" accessibilityLabel="Share dive" onPress={onShare} style={styles.posterShare}>
+            <Text style={{ color: 'white', fontWeight: '700' }}>Share  ↗</Text>
+          </Pressable> : null}
+        </View>
+        <View style={{ paddingHorizontal: 19, paddingTop: 20, paddingBottom: 12 }}>
+          <Text accessibilityRole="header" style={styles.posterTitle}>{title}</Text>
+          {meta ? <Text style={{ color: '#D1E7EF', lineHeight: 20, marginTop: 5 }}>{meta}</Text> : null}
+        </View>
+      </View>
+      {trace?.linePath && peak ? <>
+        <Svg accessible={false} width="100%" height={126} viewBox="-14 -9 368 126" preserveAspectRatio="none">
+          <Defs>
+            <SvgGradient id="waterColumn" x1="0%" y1="0%" x2="0%" y2="100%">
+              <Stop offset="0%" stopColor="#53EEDD" stopOpacity={0.4} />
+              <Stop offset="100%" stopColor="#1488D5" stopOpacity={0.04} />
+            </SvgGradient>
+          </Defs>
+          {[0, 32, 64, 96].map(y => <Line key={y} x1={0} x2={340} y1={y} y2={y} stroke="#BDEAF5" strokeOpacity={y ? 0.12 : 0.4} strokeDasharray={y ? '2 5' : undefined} />)}
+          <Path d={trace.areaPath} fill="url(#waterColumn)" />
+          <Line x1={peak.x} x2={peak.x} y1={0} y2={peak.y} stroke={gold} strokeOpacity={0.65} strokeDasharray="3 4" />
+          <Path d={trace.linePath} stroke="#45EADB" strokeWidth={7} opacity={0.11} fill="none" />
+          <Path d={trace.linePath} stroke="#81F5E4" strokeWidth={2} strokeLinejoin="round" fill="none" />
+          <Circle cx={peak.x} cy={peak.y} r={10} fill={gold} opacity={0.2} />
+          <Circle cx={peak.x} cy={peak.y} r={5} fill={gold} stroke="#092231" strokeWidth={2} />
+        </Svg>
+        <Text style={{ color: gold, paddingHorizontal: 19, fontSize: 13, fontWeight: '600' }}>
+          ●  Deepest sample  ·  {formatDepth(peak.depth, depthUnit)} at {formatProfileTime(peak.t - trace.points[0].t)}
+        </Text>
+      </> : null}
+      <View style={styles.posterNumbers}>
+        {[[values.depth, 'MAX DEPTH'], [values.time, 'DIVE TIME']].map(([value, label]) => value ? <View key={label} style={{ flexGrow: 1 }}>
+          <Text style={styles.diveHeroEyebrow}>{label}</Text>
+          <Text style={styles.posterTitle}>{value}</Text>
+        </View> : null)}
+      </View>
+    </LinearGradient>
   );
 }
 
 // The numbers a diver checks first, directly beneath the dive heading.
-function KeyStats({ water, phys, temperatures, mix, pressure, sac, units }) {
+function KeyStats({ compact, water, phys, temperatures, mix, pressure, sac, units }) {
   const waterTemp = temperatures.min != null && temperatures.min === temperatures.max
     ? formatTemperature(temperatures.min, units.temperatureUnit)
     : temperatures.min != null && temperatures.max != null
@@ -1888,8 +1987,10 @@ function KeyStats({ water, phys, temperatures, mix, pressure, sac, units }) {
   if (!hasAny) return null;
   return (
     <View style={styles.keyStats}>
-      <ProfileMetric style={styles.keyStat} label="Max depth" value={formatDepth(water.maxDepthMeters, units.depthUnit)} accent={colors.cyan} />
-      <ProfileMetric style={styles.keyStat} label="Duration" value={formatDuration(phys.durationSeconds)} />
+      {compact ? <>
+        <ProfileMetric style={styles.keyStat} label="Max depth" value={formatDepth(water.maxDepthMeters, units.depthUnit)} accent={colors.cyan} />
+        <ProfileMetric style={styles.keyStat} label="Duration" value={formatDuration(phys.durationSeconds)} />
+      </> : null}
       <ProfileMetric style={styles.keyStat} label="Water temp" value={waterTemp} />
       <ProfileMetric style={styles.keyStat} label="Gas" value={mix ? formatGasLabel(mix) : null} />
       <ProfileMetric style={styles.keyStat} label="Pressure" value={pressure != null ? formatPressure(pressure, units.pressureUnit) : null} />
@@ -1898,7 +1999,7 @@ function KeyStats({ water, phys, temperatures, mix, pressure, sac, units }) {
   );
 }
 
-function DiveDetail({ dive, logs = [], primaryLog, units, onShowLog, onRemovePhoto, chartColors, focusPhotoId = null, profilePrefs, onProfilePrefsChange, signedIn }) {
+function DiveDetail({ appSettings, account, onOpenSettings, dive, logs = [], primaryLog, units, onShowLog, onRemovePhoto, chartColors, focusPhotoId = null, profilePrefs, onProfilePrefsChange, signedIn }) {
   const [profileFullscreen, setProfileFullscreen] = useState(false);
   const previousLockRef = useRef(null);
   const openFullscreen = useCallback(async () => {
@@ -2040,16 +2141,20 @@ function DiveDetail({ dive, logs = [], primaryLog, units, onShowLog, onRemovePho
     },
   };
 
+  const compact = appSettings.diveDetailLayout === 'compact';
+  const atlasCard = <DiveAtlasCard key={dive.id} site={dive.site} {...{ appSettings, account, signedIn, onOpenSettings }} />;
   return (
     <>
-      <DiveHero dive={dive} />
-      <KeyStats water={water} phys={phys} temperatures={temperatures} mix={mix} pressure={pressureForTile} sac={primarySac} units={units} />
+      <DiveHero depthUnit={units.depthUnit} onShare={samples.length ? () => setShareOpen(true) : null} compact={compact} dive={dive} samples={photoSamples} values={shareCardData.values} />
+      {!compact ? atlasCard : null}
+      <KeyStats compact={compact} water={water} phys={phys} temperatures={temperatures} mix={mix} pressure={pressureForTile} sac={primarySac} units={units} />
 
+      {compact ? atlasCard : null}
       {shareOpen ? <DiveShareCardScreen dive={shareCardData} onClose={() => setShareOpen(false)} /> : null}
 
       {samples.length ? (
         <>
-          <SecondaryButton label="Share dive" onPress={() => setShareOpen(true)} style={styles.shareButton} />
+          {compact ? <SecondaryButton label="Share dive" onPress={() => setShareOpen(true)} style={styles.shareButton} /> : null}
           <ProfileChart
             samples={samples}
             photoMarkers={photoMarkers}
@@ -3251,7 +3356,7 @@ function PhotoGalleryView({
   );
 }
 
-export default function DiveLogScreen({ appSettings = {}, onChangeSettings = () => {}, onBack, onOpenSettings = () => {}, initialDiveId = null, initialAction = null, initialFolder = null, signedIn = false }) {
+export default function DiveLogScreen({ account = null, appSettings = {}, onChangeSettings = () => {}, onBack, onOpenSettings = () => {}, initialDiveId = null, initialAction = null, initialFolder = null, signedIn = false }) {
   const insets = useSafeAreaInsets();
   const {
     loaded, rows, stats, trends, deletedCount, computerPriority, setComputerRank, folders, knownComputerKeys, pendingProposals,
@@ -3438,7 +3543,28 @@ export default function DiveLogScreen({ appSettings = {}, onChangeSettings = () 
     () => folders.find((f) => f.key === folderKey) || null,
     [folders, folderKey],
   );
-  const trips = useMemo(() => deriveDiveTrips(rows), [rows]);
+  const [tripNames, setTripNames] = useState(null);
+  useEffect(() => {
+    let active = true;
+    async function loadNames() {
+      const keys = (await AsyncStorage.getAllKeys()).filter(key => key.startsWith(TRIP_NAME_PREFIX));
+      const pairs = keys.length ? await AsyncStorage.multiGet(keys) : [];
+      if (active) setTripNames(Object.fromEntries(pairs));
+    }
+    loadNames().catch(() => Alert.alert('Could not load saved trip names', 'Reopen the logbook to retry.'));
+    return () => { active = false; };
+  }, []);
+  const trips = useMemo(() => deriveDiveTrips(rows, undefined, tripDestination).map(trip => {
+    // Anchor an override to a dive so importing another day preserves the name.
+    const anchor = trip.rows.find(row => tripNames?.[TRIP_NAME_PREFIX + row.id]) || trip.rows[trip.rows.length - 1];
+    const nameKey = TRIP_NAME_PREFIX + anchor.id;
+    return { ...trip, nameKey, suggestedName: trip.name, name: tripNames?.[nameKey] || trip.name };
+  }), [rows, tripNames]);
+  const renameTrip = async (trip, name) => {
+    if (name) await AsyncStorage.setItem(trip.nameKey, name);
+    else await AsyncStorage.removeItem(trip.nameKey);
+    setTripNames(current => ({ ...current, [trip.nameKey]: name }));
+  };
   const selectedTrip = useMemo(
     () => trips.find((trip) => trip.id === selectedTripId) || null,
     [selectedTripId, trips],
@@ -4302,7 +4428,7 @@ export default function DiveLogScreen({ appSettings = {}, onChangeSettings = () 
         )}
 
         {view === 'trip' && (
-          <TripDetailView
+          <TripDetailView renameTrip={renameTrip} namesLoaded={tripNames !== null}
             allRows={rows}
             manualBaseline={appSettings.diveBaseline}
             trip={selectedTrip}
@@ -4429,7 +4555,7 @@ export default function DiveLogScreen({ appSettings = {}, onChangeSettings = () 
         {view === 'detail' && (
           record ? (
             <>
-              <DiveDetail signedIn={signedIn} dive={record} logs={logs} primaryLog={primaryLog} units={units} onShowLog={setShownLogId} onRemovePhoto={handleRemovePhoto} chartColors={chartColors} focusPhotoId={focusPhotoId} profilePrefs={profilePrefs} onProfilePrefsChange={changeProfilePrefs} />
+              <DiveDetail {...{ appSettings, account, onOpenSettings }} signedIn={signedIn} dive={record} logs={logs} primaryLog={primaryLog} units={units} onShowLog={setShownLogId} onRemovePhoto={handleRemovePhoto} chartColors={chartColors} focusPhotoId={focusPhotoId} profilePrefs={profilePrefs} onProfilePrefsChange={changeProfilePrefs} />
               <View style={styles.detailActions}>
                 <SecondaryButton label="Edit" onPress={openEdit} style={styles.detailActionButton} />
                 <SecondaryButton label="Export" onPress={() => chooseExportFormat([record.id])} style={styles.detailActionButton} />
@@ -4837,6 +4963,12 @@ const styles = StyleSheet.create({
   detailActionButton: { flexGrow: 1, minWidth: 100 },
   detailShownFrom: { color: colors.cyan, fontSize: 11, fontWeight: '700', marginBottom: 8 },
   shareButton: { marginBottom: 12 },
+  divePoster: { borderRadius: 22, overflow: 'hidden', borderColor: '#285062', borderWidth: 1, marginBottom: 12 },
+  posterBar: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18, paddingTop: 12 },
+  posterBadge: { color: '#B0FFF0', fontWeight: '900', letterSpacing: 2, fontSize: 12, backgroundColor: '#061B26DD', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 16, overflow: 'hidden' },
+  posterShare: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 22, backgroundColor: '#061B26DD', borderColor: '#FFFFFF44', borderWidth: 1 },
+  posterTitle: { color: '#F5FCFF', fontSize: 31, fontWeight: '800', letterSpacing: -0.8, fontVariant: ['tabular-nums'] },
+  posterNumbers: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, margin: 19, marginTop: 15, paddingTop: 15, borderTopWidth: 1, borderTopColor: '#285062' },
   diveHero: { backgroundColor: colors.surface, borderColor: colors.line, padding: 18 },
   diveHeroEyebrow: { color: colors.cyan, fontSize: 10, fontWeight: '900', letterSpacing: 1.5, marginBottom: 6 },
   diveHeroTitle: { color: colors.text, fontSize: 25, fontWeight: '900', letterSpacing: -0.5, lineHeight: 29 },

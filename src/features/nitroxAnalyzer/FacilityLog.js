@@ -12,6 +12,7 @@ import { buildFacilityEntry, facilityCsv, facilityHtml, mixDiscrepancy, validate
 import { Field, Segmented, Tag, TextLink, partStyles as p } from './parts';
 import SignaturePad from './SignaturePad';
 import useAnalysisCapture from './useAnalysisCapture';
+import TankSizePicker from './TankSizePicker';
 
 const EMPTY_DRAFT = { serial: '', size: '', pressure: '', requestedO2: '', diverName: '', agency: '', certNumber: '', initials: '' };
 const isToday = (iso) => new Date(iso).toDateString() === new Date().toDateString();
@@ -69,10 +70,8 @@ function FacilityAnalysis({ analyzer, log, appSettings, onDone, onCancel, onSign
       <Card>
         <Text style={p.sectionLabel}>CYLINDER</Text>
         <Field label="Tank serial number *" value={draft.serial} onChangeText={set('serial')} autoCapitalize="characters" error={err('serial')} />
-        <View style={p.row}>
-          <Field style={{ flex: 1 }} label="Size" value={draft.size} onChangeText={set('size')} placeholder="AL80" />
-          <Field style={{ flex: 1 }} label={`Pressure (${pressureUnit}) *`} keyboardType="number-pad" value={draft.pressure} onChangeText={set('pressure')} error={err('pressure')} />
-        </View>
+        <TankSizePicker value={draft.size} onChange={set('size')} />
+        <Field label={`Pressure (${pressureUnit}) *`} keyboardType="number-pad" value={draft.pressure} onChangeText={set('pressure')} error={err('pressure')} />
         <Field label="Requested mix % (optional)" keyboardType="decimal-pad" value={draft.requestedO2} onChangeText={set('requestedO2')} placeholder="32" />
         {off ? <StatusBanner tone="warning" label="OUTSIDE ±1%" body={`Analyzed ${preview.o2.toFixed(1)}% vs ${off.expected}% requested. Top off / re-blend before release.`} style={{ marginBottom: 12 }} /> : null}
 

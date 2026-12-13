@@ -15,31 +15,34 @@ function localDayKey(iso) {
   return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
 }
 
-function tripPlace(rows) {
+function mostCommon(values) {
   const counts = new Map();
-  for (const row of rows) {
-    const name = String(row.siteName || '').trim();
-    if (name) counts.set(name, (counts.get(name) || 0) + 1);
+  for (const value of values) {
+    const name = String(value || '').trim();
+    if (!name) continue;
+    const key = name.toLocaleLowerCase();
+    const current = counts.get(key) || { name, count: 0 };
+    current.count += 1;
+    counts.set(key, current);
   }
-  const sites = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  if (!sites.length) return { name: 'Dive trip', siteCount: 0 };
-  return {
-    name: sites.length === 1 ? sites[0][0] : `${sites[0][0]} + ${sites.length - 1} more`,
-    siteCount: sites.length,
-  };
+  return [...counts.values()].sort((a, b) => b.count - a.count)[0]?.name || '';
 }
 
-function createTrip(rows) {
+function createTrip(rows, destinationForRow) {
   const first = rows[0];
   const last = rows[rows.length - 1];
-  const place = tripPlace(rows);
+  const month = new Date(first.startTime).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const destination = mostCommon(rows.map(destinationForRow))
+    || mostCommon(rows.map(row => row.siteCountry))
+    || mostCommon(rows.map(row => row.siteName));
+  const name = destination ? destination + ', ' + month : month;
   return {
     id: `${first.id || first.startTime}--${last.id || last.startTime}`,
     startTime: first.startTime,
     endTime: last.startTime,
     diveDays: new Set(rows.map((row) => localDayKey(row.startTime))).size,
-    siteCount: place.siteCount,
-    name: place.name,
+    siteCount: new Set(rows.map(row => row.siteName?.trim()).filter(Boolean)).size,
+    name,
     // Detail lists read naturally newest-first, like the rest of the logbook.
     rows: [...rows].sort((a, b) => Date.parse(b.startTime) - Date.parse(a.startTime)),
   };
@@ -49,7 +52,7 @@ function createTrip(rows) {
  * Group dives into trips. An adjacent gap greater than 72 hours starts a new
  * trip; a rest day does not. Every dive belongs to exactly one derived trip.
  */
-export function deriveDiveTrips(rows, gapMs = DEFAULT_TRIP_GAP_MS) {
+export function deriveDiveTrips(rows, gapMs = DEFAULT_TRIP_GAP_MS, destinationForRow = row => row.siteLocation?.split(',')[0]) {
   const timed = liveTimedRows(rows);
   if (!timed.length) return [];
   const trips = [];
@@ -58,13 +61,13 @@ export function deriveDiveTrips(rows, gapMs = DEFAULT_TRIP_GAP_MS) {
   for (const row of timed) {
     const time = Date.parse(row.startTime);
     if (current.length && time - previousMs > gapMs) {
-      trips.push(createTrip(current));
+      trips.push(createTrip(current, destinationForRow));
       current = [];
     }
     current.push(row);
     previousMs = time;
   }
-  if (current.length) trips.push(createTrip(current));
+  if (current.length) trips.push(createTrip(current, destinationForRow));
   return trips.sort((a, b) => Date.parse(b.endTime) - Date.parse(a.endTime));
 }
 

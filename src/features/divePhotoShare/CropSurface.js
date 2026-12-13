@@ -6,7 +6,7 @@
 // crop and hands it up, already clamped (normalizeCrop) so the photo can never
 // be dragged off the frame.
 
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { PanResponder, StyleSheet, View } from 'react-native';
 
 import { MAX_FREE_RATIO, MAX_ZOOM, MIN_FREE_RATIO, normalizeCrop } from './photoOverlayOptions';
@@ -25,10 +25,11 @@ function touchPoints(evt) {
  * @param {number} props.frameWidth
  * @param {number} props.frameHeight
  */
-export default function CropSurface({ enabled, crop, onCropChange, photoSize, frameWidth, frameHeight, children }) {
+export default function CropSurface({ enabled, crop, onCropChange, photoSize, frameWidth, frameHeight, onInteractionChange, children }) {
   const viewRef = useRef(null);
   const latest = useRef({});
-  latest.current = { crop, onCropChange, photoSize, frameWidth, frameHeight, enabled };
+  latest.current = { crop, onCropChange, photoSize, frameWidth, frameHeight, enabled, onInteractionChange };
+  useEffect(() => () => latest.current.onInteractionChange?.(false), []);
   // Page position of the frame, for pinching around the fingers' midpoint.
   const origin = useRef(null);
   const gesture = useRef(null);
@@ -101,19 +102,36 @@ export default function CropSurface({ enabled, crop, onCropChange, photoSize, fr
       onPanResponderTerminationRequest: () => false,
       onShouldBlockNativeResponder: () => true,
       onPanResponderGrant: (evt) => {
+        latest.current.onInteractionChange?.(true);
         viewRef.current?.measure?.((x, y, w, h, pageX, pageY) => {
           if (Number.isFinite(pageX) && Number.isFinite(pageY)) origin.current = { x: pageX, y: pageY };
         });
         baseline(touchPoints(evt));
       },
       onPanResponderMove: move,
-      onPanResponderRelease: () => { gesture.current = null; },
-      onPanResponderTerminate: () => { gesture.current = null; },
+      onPanResponderRelease: () => {
+        gesture.current = null;
+        latest.current.onInteractionChange?.(false);
+      },
+      onPanResponderTerminate: () => {
+        gesture.current = null;
+        latest.current.onInteractionChange?.(false);
+      },
     });
   }, []);
 
   return (
-    <View collapsable={false} ref={viewRef} {...responder.panHandlers}>
+    <View
+      collapsable={false}
+      ref={viewRef}
+      {...responder.panHandlers}
+      // Lock native scrolling on touch-down, before iOS can begin a scroll.
+      onTouchStartCapture={() => { if (latest.current.enabled) latest.current.onInteractionChange?.(true); }}
+      onTouchEndCapture={(event) => {
+        if (event.nativeEvent.touches.length === 0) latest.current.onInteractionChange?.(false);
+      }}
+      onTouchCancelCapture={() => latest.current.onInteractionChange?.(false)}
+    >
       {children}
     </View>
   );

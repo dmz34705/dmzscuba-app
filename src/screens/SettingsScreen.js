@@ -399,6 +399,7 @@ export default function SettingsScreen({ accountEmail = '', authStatus = 'signed
           <NavigationRow title="Dive profile graph" body="Line colors, weight, and photo pins" onPress={() => onOpenSection('graph')} last />
         </GroupedSection>
         <GroupedSection title="Logbook & privacy">
+          <SettingChoices label="Dive detail layout" body="Visual highlights the shape of your dive. Compact puts the numbers first. Both include the map and full profile." value={settings.diveDetailLayout} onChange={(value) => update('diveDetailLayout', value)} choices={[{ key: 'visual', label: 'Visual' }, { key: 'compact', label: 'Compact' }]} />
           <NavigationRow title="Export & backup" body="Save or restore the complete app and logbook" onPress={() => onOpenSection('backup')} />
           <NavigationRow title="Location" body={settings.locationLoggingEnabled ? 'Dive site suggestions enabled' : 'Dive site suggestions off'} onPress={() => onOpenSection('location')} last />
         </GroupedSection>

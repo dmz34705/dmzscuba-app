@@ -11,6 +11,10 @@ assert.equal(settings.DEFAULT_APP_SETTINGS.depthUnit, 'ft');
 assert.equal(settings.DEFAULT_APP_SETTINGS.firstTimeSetup.status, 'pending');
 assert.equal(settings.DEFAULT_APP_SETTINGS.firstTimeSetup.version, 0);
 assert.equal(settings.DEFAULT_APP_SETTINGS.diveBaseline.sacBarPerMin, null);
+assert.equal(settings.sanitizeAppSettings({}).diveDetailLayout, 'visual');
+assert.equal(settings.sanitizeAppSettings({ diveDetailLayout: 'compact' }).diveDetailLayout, 'compact');
+assert.equal(settings.sanitizeAppSettings({ diveDetailLayout: 'unknown' }).diveDetailLayout, 'visual');
+
 const metric = settings.sanitizeAppSettings({ depthUnit: 'm', gasVolumeUnit: 'L', pressureUnit: 'bar', temperatureUnit: 'C', trimixMode: true });
 assert.equal(metric.depthUnit, 'm');
 assert.equal(metric.gasVolumeUnit, 'L');

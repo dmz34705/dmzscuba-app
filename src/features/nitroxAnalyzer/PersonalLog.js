@@ -9,7 +9,8 @@ import { colors, spacing } from '../../theme';
 import AnalysisCard from './AnalysisCard';
 import { formatDepth } from './model';
 import { ageLabel, buildPersonalEntry, computerSetupRecord, mixDiscrepancy, mixName, tankKey } from './nitroxLog';
-import { Field, Tag, TextLink, ToggleRow, partStyles as p } from './parts';
+import { Field, Segmented, Tag, TextLink, ToggleRow, partStyles as p } from './parts';
+import TankSizePicker from './TankSizePicker';
 import useAnalysisCapture from './useAnalysisCapture';
 
 function LastAnalysis({ entry, now }) {
@@ -50,29 +51,25 @@ function TankRow({ tank, latest, now, onPress }) {
 
 function TankPicker({ log, now, onPick, onCancel }) {
   const [rental, setRental] = useState({ label: '', serial: '', size: '' });
-  const [rentalOpen, setRentalOpen] = useState(log.tanks.length === 0);
+  const [source, setSource] = useState('rental');
   return (
     <View>
       <Text style={p.sectionLabel}>WHICH TANK?</Text>
-      {log.tanks.map((t) => <TankRow key={t.key} tank={t} latest={log.latest.get(t.key)} now={now} onPress={() => onPick(t)} />)}
-      {log.tanks.length === 0 ? <Text style={[p.muted, { marginBottom: 10 }]}>No cylinders in your Gear Locker yet — add yours there, or log a rental below.</Text> : null}
-
-      {log.rentals.length ? <Text style={p.sectionLabel}>RECENT RENTALS</Text> : null}
-      {log.rentals.map((t) => <TankRow key={t.key} tank={t} latest={log.latest.get(t.key)} now={now} onPress={() => onPick(t)} />)}
-
-      <Card>
-        {rentalOpen ? (
-          <>
-            <Text style={p.title}>Rental / other tank</Text>
-            <Field label="Tank serial number" value={rental.serial} onChangeText={(serial) => setRental((r) => ({ ...r, serial }))} autoCapitalize="characters" placeholder="e.g. 1234567" style={{ marginTop: 10 }} />
-            <Field label="Size" value={rental.size} onChangeText={(size) => setRental((r) => ({ ...r, size }))} placeholder="e.g. AL80" />
-            <Field label="Name (optional)" value={rental.label} onChangeText={(label) => setRental((r) => ({ ...r, label }))} placeholder="e.g. Boat tank #12" />
-            <PrimaryButton label="Analyze this tank" onPress={() => onPick({ ...rental, gearItemId: null })} />
-          </>
-        ) : (
-          <TextLink label="+ Rental or other tank" onPress={() => setRentalOpen(true)} />
-        )}
-      </Card>
+      <Segmented options={[{ value: 'rental', label: 'Rental / other' }, { value: 'locker', label: 'My tanks' }]} value={source} onChange={setSource} />
+      {source === 'rental' ? <>
+        <Card>
+          <Text style={p.title}>Rental / other tank</Text>
+          <Field label="Tank serial number" value={rental.serial} onChangeText={(serial) => setRental((r) => ({ ...r, serial }))} autoCapitalize="characters" placeholder="e.g. 1234567" style={{ marginTop: 10 }} />
+          <TankSizePicker value={rental.size} onChange={(size) => setRental((r) => ({ ...r, size }))} />
+          <Field label="Name (optional)" value={rental.label} onChangeText={(label) => setRental((r) => ({ ...r, label }))} placeholder="e.g. Boat tank #12" />
+          <PrimaryButton label="Analyze this tank" onPress={() => onPick({ ...rental, gearItemId: null })} />
+        </Card>
+        {log.rentals.length ? <Text style={p.sectionLabel}>RECENT RENTALS</Text> : null}
+        {log.rentals.map((t) => <TankRow key={t.key} tank={t} latest={log.latest.get(t.key)} now={now} onPress={() => onPick(t)} />)}
+      </> : <>
+        {log.tanks.length === 0 ? <Text style={[p.muted, { marginBottom: 10 }]}>No cylinders in your Gear Locker yet. Choose Rental / other to analyze a tank now.</Text> : null}
+        {log.tanks.map((t) => <TankRow key={t.key} tank={t} latest={log.latest.get(t.key)} now={now} onPress={() => onPick(t)} />)}
+      </>}
       <SecondaryButton label="Cancel" onPress={onCancel} />
     </View>
   );

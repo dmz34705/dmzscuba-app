@@ -11,6 +11,7 @@ export default function useDiveComputerDownload() {
 
   useEffect(() => {
     setSnapshot(downloadService.getState());
+    downloadService.refreshSavedDevices();
     return downloadService.subscribe(setSnapshot);
   }, []);
 
@@ -20,6 +21,9 @@ export default function useDiveComputerDownload() {
     supported: snapshot.supported,
     status: snapshot.status,
     devices: snapshot.devices,
+    savedDevices: snapshot.savedDevices,
+    savedDevicesLoaded: snapshot.savedDevicesLoaded,
+    forgetDevice: downloadService.forgetDevice,
     connectedDevice: snapshot.connectedDevice,
     progress: snapshot.progress,
     summary: snapshot.summary,

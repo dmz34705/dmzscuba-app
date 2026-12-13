@@ -627,9 +627,22 @@ transfer keeps running if the diver leaves the panel to browse another logbook
 view. Screens subscribe to its status, progress, summary, and ring-buffer
 console.
 
+The connection panel opens on **Saved computers**, shared by downloads and
+Nitrox's **Send gas to computer**. Previously connected computers migrate into
+this list. Saved entries reconnect directly even when they are not advertising.
+**Pair a new computer** opens separate discovery; rows retain discovery order
+as signal strength changes, display the peripheral ID, and require confirmation
+before connecting. Successful connections are saved by peripheral ID, so two
+computers with the same model name remain separate. **Remove from saved** removes
+only that shortcut, leaving dives and OS Bluetooth bonds intact.
+
+Nitrox's **Analyze tank** picker opens on **Rental / other**, with **My tanks**
+available separately. Personal and facility records offer AL63/80/100,
+Steel80/100/120, 12 L and 15 L size labels plus custom entry. These are descriptive
+labels, without implied working pressures or changes to gas calculations.
+
 The flow covers: Bluetooth permission and powered-on checks; a 20-second scan
-with likely-computer / service hints; previously-used devices as reconnect
-candidates; cleanup of stale CoreBluetooth connections; pairing priming and retry
+with likely-computer / service hints; cleanup of stale CoreBluetooth connections; pairing priming and retry
 guidance for Suunto EON / D5 behaviour; known-service characteristic selection
 with a writable/notifiable fallback; device-family and model resolution
 (including Oceanic / Pelagic BLE-name handling and DEVINFO refinement); first-time
@@ -1092,6 +1105,7 @@ npm run test:dive-computer-ui
 npm run test:dive-computer-workspace
 npm run test:dive-computer
 npm run test:dive-log
+npm run test:saved-computers
 npm run test:color-loss
 npm run test:boyles-law
 npm run test:compass-nav

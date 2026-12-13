@@ -168,7 +168,9 @@ const {
   assert.equal(trips.length, 2);
   assert.equal(trips[1].rows.length, 4);
   assert.equal(trips[1].diveDays, 4);
-  assert.equal(trips[1].name, 'Gilboa Quarry');
+  assert.equal(trips[1].name, 'Gilboa Quarry, March 2026');
+  assert.equal(deriveDiveTrips([{ ...tripRows[0], siteName: '' }])[0].name, 'March 2026');
+  assert.equal(deriveDiveTrips([{ ...tripRows[0], siteLocation: 'Cozumel, Mexico' }])[0].name, 'Cozumel, March 2026');
   assert.equal(computeDiveLogStats(trips[1].rows).totalBottomTimeSeconds, 10200);
   assert.match(formatTripDateRange(trips[1].startTime, trips[1].endTime, 'en-US'), /Mar 11.*18, 2026/);
   assert.equal(deriveDiveTrips([{ ...tripRows[0], deletedAt: '2026-04-01T00:00:00Z' }]).length, 0);
@@ -881,6 +883,32 @@ function memoryStorage(seed = {}) {
 }
 
 (async () => {
+  // Crowded-boat regression: save by peripheral identity, not model name.
+  {
+    const devices = loadSourceModule(path.join(srcRoot, 'lib/diveLog/storage.js'), srcRoot);
+    const selection = loadSourceModule(path.join(srcRoot, 'features/diveComputerDownload/deviceSelection.js'), srcRoot);
+    const store = memoryStorage({ [`${devices.DIVE_LOG_LAST_DEVICE_PREFIX}Perdix`]: 'mine' });
+    assert.deepEqual(await devices.loadKnownDevices(store), [{ name: 'Perdix', id: 'mine' }]);
+    await devices.saveLastDeviceId('Perdix', 'backup', store);
+    let saved = await devices.loadKnownDevices(store);
+    assert.equal(saved.length, 2, 'Identical model names never overwrite separate computers.');
+    await devices.saveLastDeviceId('My Perdix', 'mine', store);
+    saved = await devices.loadKnownDevices(store);
+    assert.deepEqual(saved.map((d) => d.id), ['mine', 'backup']);
+    const nearby = [{ id: 'stranger', name: 'Perdix', rssi: -30 }, { id: 'mine', name: 'My Perdix', rssi: -80 }];
+    assert.deepEqual(selection.visibleComputerDevices('saved', saved, nearby).map((d) => d.id), ['mine', 'backup']);
+    assert.deepEqual(selection.visibleComputerDevices('pair', saved, nearby).map((d) => d.id), ['stranger']);
+    assert.deepEqual(selection.visibleComputerDevices('saved', saved, [...nearby].reverse()).map((d) => d.id), ['mine', 'backup']);
+    assert.equal(selection.canConnectComputer('stranger', saved), false);
+    assert.equal(selection.canConnectComputer('stranger', saved, true), true);
+    assert.equal(selection.canConnectComputer('mine', saved), true);
+    await devices.forgetKnownDevice('mine', store);
+    await devices.forgetKnownDevice('backup', store);
+    assert.deepEqual(await devices.loadKnownDevices(store), [], 'Legacy reconnect keys never resurrect forgotten computers.');
+    assert.equal(selection.canConnectComputer('mine', await devices.loadKnownDevices(store)), false);
+    await devices.saveLastDeviceId('Perdix', 'mine', store);
+    assert.equal((await devices.loadKnownDevices(store)).length, 1, 'Explicit pairing can save a forgotten computer again.');
+  }
   const assertIntegrity = async (target, label) => {
     const result = await checkLogbookIntegrity(target);
     assert.equal(result.ok, true, `${label}: ${JSON.stringify(result.problems)}`);
@@ -2146,11 +2174,10 @@ assert.equal(offlineDiveSites.matchOfflineDiveSite(0, 0.0001, overlappingSites).
     const profileKeys = shareCardOptions.PROFILE_STYLES.map((style) => style.key);
     const curveSource = read('src', 'features', 'diveShareCard', 'layouts', 'ProfileCurve.js');
 
-    // RN bakes flexGrow: 1 into every ScrollView, so a scroll row sitting above
-    // the preview silently eats the card's height. That shipped twice; the
-    // stats list is the only ScrollView left on this screen and it must stay
-    // pinned. See ShareCardControls styles.statsWrap.
-    assert.match(controls, /statsWrap: \{ flexGrow: 0 \}/, 'The stats ScrollView must not grow into the preview.');
+    // Every tab, including the taller trip photo tools, scrolls inside one
+    // bounded viewport. The tabs themselves stay outside the scrolling panel.
+    assert.match(controls, /<ScrollView key=\{tab\} style=\{\[styles.panel, \{ height: panelHeight \}\]/);
+    assert.match(controls, /panel: \{ flexGrow: 0, flexShrink: 0, overflow: 'hidden' \}/);
     assert.doesNotMatch(shareScreen, /<ScrollView/, 'The share screen itself must not reintroduce a scrolling preview.');
 
     // The preview card is fitted to the measured box on BOTH axes — width
@@ -2188,8 +2215,8 @@ assert.equal(offlineDiveSites.matchOfflineDiveSite(0, 0.0001, overlappingSites).
     // Without this the first tap on a chip is swallowed dismissing the keyboard.
     assert.equal(
       (controls.match(/keyboardShouldPersistTaps="handled"/g) || []).length,
-      2,
-      'Both option scroll views keep taps working while the keyboard is up.',
+      1,
+      'The shared options viewport keeps taps working while the keyboard is up.',
     );
 
     // Geometry is the expensive part of a render and depends only on the dive

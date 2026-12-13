@@ -38,6 +38,7 @@ function sanitizeProfileDisplay(value) {
 }
 
 export const DEFAULT_APP_SETTINGS = {
+  diveDetailLayout: 'visual',
   depthUnit: 'ft',
   gasVolumeUnit: 'ft³',
   pressureUnit: 'psi',
@@ -79,6 +80,7 @@ export function sanitizeAppSettings(value) {
   const baseline = settings.diveBaseline && typeof settings.diveBaseline === 'object' ? settings.diveBaseline : {};
   return {
     layout: sanitizeLayout(settings.layout),
+    diveDetailLayout: settings.diveDetailLayout === 'compact' ? 'compact' : 'visual',
     depthUnit: settings.depthUnit === 'm' ? 'm' : 'ft',
     gasVolumeUnit: settings.gasVolumeUnit === 'L' ? 'L' : 'ft³',
     pressureUnit: settings.pressureUnit === 'bar' ? 'bar' : 'psi',

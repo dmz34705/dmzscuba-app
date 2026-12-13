@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -8,6 +8,7 @@ import { ScreenHeader, SectionLabel } from '../components/AppShell';
 import { Card, PrimaryButton, SecondaryButton } from '../components/Ui';
 import { identifyPhoto } from '../lib/lensApi';
 import LensDetails from '../features/diveLens/LensDetails';
+import LensPhotoCrop from '../features/diveLens/LensPhotoCrop';
 import { buildLensContext } from '../features/diveLens/lensContext';
 import { prepareLensPhoto } from '../features/diveLens/preparePhoto';
 import { findDivePhotoMatches, photoCapturedAt } from '../lib/diveLog/photoMatching';
@@ -17,8 +18,8 @@ import { colors, radii, shadow, spacing } from '../theme';
 const CONFIDENCE_LABEL = { high: 'High confidence', medium: 'Medium confidence', low: 'Low confidence' };
 const CATEGORY_LABEL = { marine_life: 'MARINE LIFE', gear: 'DIVE GEAR', unclear: 'UNIDENTIFIED' };
 
-async function prepareAnalysisAsset(asset) {
-  return prepareLensPhoto(asset, ImageManipulator);
+async function prepareAnalysisAsset(asset, crop) {
+  return prepareLensPhoto(asset, ImageManipulator, crop);
 }
 
 function PickerOption({ icon, title, body, onPress }) {
@@ -35,7 +36,16 @@ function PickerOption({ icon, title, body, onPress }) {
 
 export default function DiveLensScreen({ onBack, onSignIn, signedIn = false, initialPhoto = null, initialDiveId = null }) {
   const insets = useSafeAreaInsets();
+  const scrollRef = useRef(null);
+  const [cropInteracting, setCropInteracting] = useState(false);
+  const handleCropInteraction = useCallback((active) => {
+    // Update the native scroll view immediately, as well as its React prop,
+    // so a vertical crop drag cannot start scrolling between renders.
+    scrollRef.current?.setNativeProps({ scrollEnabled: !active });
+    setCropInteracting(active);
+  }, []);
   const [photo, setPhoto] = useState(null);
+  const [analysisPreviewUri, setAnalysisPreviewUri] = useState(null);
   const [status, setStatus] = useState('idle');
   const [result, setResult] = useState(null);
   const [errorMessage, setErrorMessage] = useState('');
@@ -59,8 +69,9 @@ export default function DiveLensScreen({ onBack, onSignIn, signedIn = false, ini
     return matches[0] ? { match: matches[0], context: buildLensContext(matches[0].dive, capturedAt) } : null;
   };
 
-  const runIdentify = async (asset, capturedAtOverride = null) => {
+  const runIdentify = async (asset, capturedAtOverride = null, crop = null) => {
     setPhoto(asset);
+    setAnalysisPreviewUri(null);
     setResult(null);
     setDiveMatch(null);
     setLinked(false);
@@ -71,9 +82,10 @@ export default function DiveLensScreen({ onBack, onSignIn, signedIn = false, ini
       // context (water type, site label, month, nearby taxa) is sent with the
       // request; exact coordinates never leave the phone.
       const [analysisAsset, diveEvidence] = await Promise.all([
-        prepareAnalysisAsset(asset),
+        prepareAnalysisAsset(asset, crop),
         suggestDiveLink(asset, capturedAtOverride),
       ]);
+      setAnalysisPreviewUri(analysisAsset.analysisUri);
       const identified = await identifyPhoto({
         base64: analysisAsset.base64,
         mimeType: analysisAsset.mimeType || 'image/jpeg',
@@ -151,7 +163,7 @@ export default function DiveLensScreen({ onBack, onSignIn, signedIn = false, ini
   return (
     <View style={styles.screen}>
       <ScreenHeader title="Dive Lens" onBack={onBack} />
-      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]} showsVerticalScrollIndicator={false}>
+      <ScrollView ref={scrollRef} scrollEnabled={!cropInteracting} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]} showsVerticalScrollIndicator={false}>
         {status === 'idle' && (
           <>
             <SectionLabel>AI PHOTO ID</SectionLabel>
@@ -162,9 +174,7 @@ export default function DiveLensScreen({ onBack, onSignIn, signedIn = false, ini
               <>
                 {initialPhoto ? (
                   <Card>
-                    <Image source={{ uri: initialPhoto.uri }} style={styles.previewImage} resizeMode="contain" accessibilityLabel="Selected dive photo" />
-                    <Text style={styles.tipBody}>Identify the marine life or gear in this logbook photo. This sends the photo to Dive Lens for analysis.</Text>
-                    <PrimaryButton label="Identify this photo" onPress={() => runIdentify(initialPhoto, initialPhoto.capturedAt)} style={styles.signInButton} />
+                    <LensPhotoCrop key={initialPhoto.uri} asset={initialPhoto} onInteractionChange={handleCropInteraction} onIdentify={(asset, crop) => runIdentify(asset, initialPhoto.capturedAt, crop)} />
                   </Card>
                 ) : null}
                 <PickerOption icon="📷" title="Take a photo" body="Use your camera to capture a creature or gear now." onPress={takePhoto} />
@@ -188,7 +198,7 @@ export default function DiveLensScreen({ onBack, onSignIn, signedIn = false, ini
 
         {status !== 'idle' && photo && (
           <View style={styles.previewShell}>
-            <Image source={{ uri: photo.uri }} style={styles.previewImage} resizeMode="cover" />
+            <Image source={{ uri: analysisPreviewUri || photo.uri }} style={styles.previewImage} resizeMode="contain" />
             {status === 'loading' && (
               <View style={styles.previewOverlay}>
                 <ActivityIndicator color={colors.cyan} size="large" />
@@ -203,7 +213,7 @@ export default function DiveLensScreen({ onBack, onSignIn, signedIn = false, ini
             <Text style={styles.errorTitle}>Couldn’t identify that photo</Text>
             <Text style={styles.errorBody}>{errorMessage}</Text>
             <View style={styles.resultActions}>
-              <SecondaryButton label="Try again" onPress={reset} style={styles.resultButton} />
+              <SecondaryButton label={initialPhoto ? 'Adjust crop' : 'Try again'} onPress={reset} style={styles.resultButton} />
             </View>
           </Card>
         )}
@@ -256,7 +266,7 @@ export default function DiveLensScreen({ onBack, onSignIn, signedIn = false, ini
 
             <View style={styles.resultActions}>
               {initialPhoto ? <SecondaryButton label="Back to photo" onPress={onBack} style={styles.resultButtonFlex} /> : null}
-              <PrimaryButton label="Scan another" onPress={reset} style={styles.resultButtonFlex} />
+              <PrimaryButton label={initialPhoto ? 'Adjust crop' : 'Scan another'} onPress={reset} style={styles.resultButtonFlex} />
             </View>
             <Text style={styles.disclaimer}>{result.category === 'gear'
               ? 'AI visual identification—not manufacturer verification or a gear inspection. A photo cannot establish condition, service status, compatibility, or safe operation. Confirm the label and manufacturer documentation before relying on an identification.'

@@ -15,6 +15,40 @@ app to change its development-server URL.
 
 ## Install the prerelease
 
+### Latest field updates (December 12, 2026)
+
+The Mac's latest field work is on `codex/dive-day-locations`. This includes
+the Dive Day location changes, saved-computer selection, logbook and trip
+updates, tank-size controls, and gallery-photo cropping before Dive Lens
+analysis (with page scrolling paused during crop gestures).
+
+For an existing Windows checkout, inspect `git status` and preserve any local
+edits, then run in PowerShell:
+
+```powershell
+git fetch origin
+git switch codex/dive-day-locations
+git pull --ff-only origin codex/dive-day-locations
+git submodule update --init --recursive
+npm ci
+```
+
+For a new checkout, use:
+
+```powershell
+git clone --branch codex/dive-day-locations --recurse-submodules https://github.com/dmz34705/dmzscuba-app.git
+cd dmzscuba-app
+npm ci
+```
+
+Continue with the ngrok configuration and **Start and connect** below. These
+field updates use the existing native dependencies and do not require another
+iPhone installation. Open the PC's development-server URL in the installed app.
+On the same home network, `npm start -- --dev-client --lan` also provides a
+direct local connection without routing the app bundle through ngrok.
+
+### Pinned Beta 2 checkout
+
 Use Git and Node.js 22.23.3 (or a compatible Node 22 release). Install the official
 ngrok agent and authenticate it on Windows using your own ngrok account. Keep
 its authtoken in ngrok's local configuration, outside Git.

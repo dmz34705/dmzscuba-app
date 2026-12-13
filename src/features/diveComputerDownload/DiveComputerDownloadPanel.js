@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Card, PrimaryButton, ProgressBar, SecondaryButton } from '../../components/Ui';
 import { colors, radii } from '../../theme';
@@ -7,6 +7,7 @@ import { looksLikeShearwater, looksLikeSuunto } from './diveComputerBle';
 import DownloadConsole from './DownloadConsole';
 import { describePredive, gasPercent, predivePlan } from './predive';
 import useDiveComputerDownload from './useDiveComputerDownload';
+import { visibleComputerDevices } from './deviceSelection';
 
 // Read-only protocol tools (Suunto settings-file explorer, Shearwater settings
 // scan) used to reverse engineer gas sending. Hidden from divers; flip to true
@@ -67,16 +68,15 @@ function DeviceRow({ device, onConnect, disabled }) {
       accessibilityRole="button"
       accessibilityLabel={`Connect to ${device.name}`}
       disabled={disabled}
-      onPress={() => onConnect(device.id, { name: device.name })}
+      onPress={() => onConnect(device)}
       style={({ pressed }) => [styles.deviceRow, pressed && styles.pressed, disabled && styles.rowDisabled]}
     >
       <View style={styles.deviceInfo}>
         <Text style={styles.deviceName}>{device.name}</Text>
         <Text style={styles.deviceId}>
-          {device.remembered
-            ? 'Used before — not seen in this scan, tap to reconnect'
-            : device.serviceHint || (device.isLikely ? 'Likely dive computer' : device.id.slice(0, 17))}
+          {device.remembered ? 'Saved · tap to reconnect' : device.serviceHint || 'Nearby Bluetooth device'}
         </Text>
+        <Text style={styles.deviceId}>ID · {device.id}</Text>
       </View>
       <SignalDots rssi={device.rssi} />
     </Pressable>
@@ -284,9 +284,29 @@ function ShearwaterScanner({ scan, onScan }) {
  */
 export default function DiveComputerDownloadPanel({ onClose, gas = null, onGasDone }) {
   const {
-    supported, status, devices, connectedDevice, progress, summary, error, log, baselineKnown, timeSync, gasSync, suuntoExplore, shearwaterScan,
+    supported, status, devices, savedDevices, savedDevicesLoaded, forgetDevice, connectedDevice, progress, summary, error, log, baselineKnown, timeSync, gasSync, suuntoExplore, shearwaterScan,
     scan, stopScan, connect, disconnect, download, cancel, clearLog, syncClock, sendGasToComputer, exploreSuuntoFiles, scanShearwaterSettings,
   } = useDiveComputerDownload();
+  const [mode, setMode] = useState('saved');
+  useEffect(() => () => stopScan(), [stopScan]);
+  const visibleDevices = visibleComputerDevices(mode, savedDevices, devices);
+  const chooseComputer = (selected) => {
+    stopScan();
+    if (mode === 'saved') {
+      connect(selected.id, { name: selected.name });
+      return;
+    }
+    // Freeze the chosen identity before displaying confirmation: discovery may
+    // continue to change on a crowded boat, but this target cannot change.
+    Alert.alert('Pair this dive computer?', `${selected.name}\nID · ${selected.id}\n\nConfirm this is your computer before continuing. It may display a Bluetooth pairing request.`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Pair and save', onPress: () => { setMode('saved'); connect(selected.id, { name: selected.name, pairingConfirmed: true }); } },
+    ]);
+  };
+  const removeComputer = (selected) => Alert.alert('Remove saved computer?', `Remove ${selected.name} from your saved list? Your dives will stay in the logbook.`, [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Remove', style: 'destructive', onPress: () => forgetDevice(selected.id) },
+  ]);
 
   if (!supported) {
     return (
@@ -307,18 +327,18 @@ export default function DiveComputerDownloadPanel({ onClose, gas = null, onGasDo
   const pct = progress && progress.maximum > 0 ? progress.current / progress.maximum : 0;
   const showSuuntoHint = connectedDevice
     ? looksLikeSuunto(connectedDevice.name)
-    : devices.some((d) => looksLikeSuunto(d.name));
+    : visibleDevices.some((d) => looksLikeSuunto(d.name));
 
   return (
     <Card style={styles.card}>
       <Text style={styles.title}>{gas ? 'Send gas to dive computer' : 'Download from dive computer'}</Text>
       {!connectedDevice ? <Text style={styles.body}>
-        {gas
-          ? 'Wake your dive computer and put it in Bluetooth mode, then scan and pick it.'
-          : 'Put your dive computer in Bluetooth or upload mode, then scan to connect.'}
+        {mode === 'pair'
+          ? 'Wake your computer in Bluetooth pairing mode. Choose it below and confirm its identity to pair and save it.'
+          : 'Wake your saved computer in Bluetooth or upload mode, then tap it to connect. Pair a new computer separately.'}
       </Text> : null}
 
-      {status === 'error' && error ? <DownloadError key={error} message={error} /> : null}
+      {error ? <DownloadError key={error} message={error} /> : null}
 
       {gas && !connectedDevice && gasSync?.status === 'done' && gasSync.o2 === gasPercent(gas.o2) ? (
         <View style={styles.connectedBox}>
@@ -387,6 +407,7 @@ export default function DiveComputerDownloadPanel({ onClose, gas = null, onGasDo
         </View>
       ) : (
         <>
+          <Text style={[styles.connectedLabel, { marginTop: 16 }]}>{mode === 'pair' ? 'PAIR A NEW COMPUTER' : 'SAVED COMPUTERS'}</Text>
           {scanning ? (
             <View style={styles.scanningRow}>
               <ActivityIndicator color={colors.cyan} />
@@ -395,22 +416,39 @@ export default function DiveComputerDownloadPanel({ onClose, gas = null, onGasDo
             </View>
           ) : (
             <PrimaryButton
-              label={connecting ? 'Connecting…' : 'Scan for dive computers'}
-              onPress={scan}
-              disabled={connecting}
+              label={connecting ? 'Connecting…' : mode === 'pair' ? 'Scan for new computers' : 'Find saved computers'}
+              onPress={() => scan({ mode })}
+              disabled={connecting || !savedDevicesLoaded || (mode === 'saved' && !savedDevices.length)}
               style={styles.scanButton}
             />
           )}
 
-          {devices.length > 0 ? (
+          {visibleDevices.length > 0 ? (
             <View style={styles.deviceList}>
-              {devices.map((device) => (
-                <DeviceRow key={device.id} device={device} onConnect={connect} disabled={connecting} />
+              {visibleDevices.map((device) => (
+                <View key={device.id}>
+                  <DeviceRow device={device} onConnect={chooseComputer} disabled={connecting} />
+                  {mode === 'saved' ? <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${device.name} from saved computers`} disabled={connecting} onPress={() => removeComputer(device)} style={styles.removeButton}>
+                    <Text style={styles.linkText}>Remove from saved</Text>
+                  </Pressable> : null}
+                </View>
               ))}
             </View>
           ) : scanning ? null : (
-            <Text style={styles.hint}>No devices yet. Make sure Bluetooth is on.</Text>
+            <Text style={styles.hint}>{!savedDevicesLoaded ? 'Loading saved computers…' : mode === 'pair' ? 'No new computers found yet. Put yours in pairing mode, then scan.' : 'No saved computers yet. Pair your computer once to keep it here.'}</Text>
           )}
+
+          <SecondaryButton
+            label={mode === 'saved' ? 'Pair a new computer' : 'Back to saved computers'}
+            disabled={connecting || !savedDevicesLoaded}
+            onPress={() => {
+              stopScan();
+              const next = mode === 'saved' ? 'pair' : 'saved';
+              setMode(next);
+              if (next === 'pair') scan({ mode: 'pair' });
+            }}
+            style={styles.backButton}
+          />
 
           <SecondaryButton label="Back" onPress={onClose} style={styles.backButton} />
         </>
@@ -428,6 +466,7 @@ const styles = StyleSheet.create({
   body: { color: colors.muted, fontSize: 14, lineHeight: 21, marginTop: 8 },
   scanButton: { marginTop: 14 },
   backButton: { marginTop: 12 },
+  removeButton: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 12 },
   flexButton: { flex: 1 },
   doneActions: { gap: 10, marginTop: 16 },
   help: { borderTopColor: colors.line, borderTopWidth: StyleSheet.hairlineWidth, marginTop: 16 },

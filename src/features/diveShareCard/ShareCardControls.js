@@ -124,6 +124,8 @@ export default function ShareCardControls({
   linkedPhotos = [],
   onPickLinkedPhoto,
   statValues,
+  tripEditor,
+  panelHeight,
 }) {
   const [tab, setTab] = useState('photo');
   const atStatLimit = options.statKeys.length >= MAX_CARD_STATS;
@@ -131,7 +133,7 @@ export default function ShareCardControls({
   return (
     <View style={styles.wrap}>
       <View style={styles.tabBar}>
-        {TABS.map((entry) => {
+        {TABS.filter(entry => !tripEditor || entry.key !== 'chart').map((entry) => {
           const selected = entry.key === tab;
           return (
             <Pressable
@@ -149,7 +151,8 @@ export default function ShareCardControls({
         })}
       </View>
 
-      <View style={styles.panel}>
+      <ScrollView key={tab} style={[styles.panel, { height: panelHeight }]} contentContainerStyle={styles.panelContent}
+        keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator nestedScrollEnabled>
         {tab === 'shape' ? (
           <View style={styles.rows}>
             <Segmented
@@ -204,9 +207,12 @@ export default function ShareCardControls({
                 selected={!photoUri}
               />
             </View>
+            {tripEditor && photoUri ? <Segmented accessibilityLabel="Cover photo zoom"
+              options={[{ key: 1, label: 'Original' }, { key: 1.25, label: '1.25×' }, { key: 1.5, label: '1.5×' }]}
+              value={tripEditor.coverZoom} onChange={tripEditor.setCoverZoom} /> : null}
             {linkedPhotos.length && onPickLinkedPhoto ? (
               <View>
-                <Text style={styles.linkedLabel}>FROM THIS DIVE’S LOG</Text>
+                <Text style={styles.linkedLabel}>{tripEditor ? 'TRIP PHOTOS' : 'FROM THIS DIVE’S LOG'}</Text>
                 <ScrollView
                   contentContainerStyle={styles.linkedRow}
                   horizontal
@@ -219,7 +225,7 @@ export default function ShareCardControls({
                       <Pressable
                         accessibilityLabel={selected ? 'Selected log photo' : 'Use this log photo'}
                         accessibilityRole="button"
-                        key={photo.id}
+                        key={photo.uri || photo.id}
                         onPress={() => onPickLinkedPhoto(photo.uri)}
                         style={[styles.linkedThumbWrap, selected && styles.linkedThumbWrapSelected]}
                       >
@@ -230,21 +236,12 @@ export default function ShareCardControls({
                 </ScrollView>
               </View>
             ) : null}
-            <Text style={styles.hint}>
-              {photoUri
-                ? 'The card frames the whole photo — no cropping needed.'
-                : 'No photo: the card uses the selected style’s own gradient.'}
-            </Text>
+
           </View>
         ) : null}
 
         {tab === 'chart' ? (
-          <ScrollView
-            contentContainerStyle={styles.statsScroll}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-            style={styles.statsWrap}
-          >
+          <View style={styles.rows}>
             <View style={styles.chipRow}>
               {PROFILE_STYLES.map((style) => (
                 <Chip
@@ -258,18 +255,13 @@ export default function ShareCardControls({
             <Text style={styles.hint}>
               Auto uses each style’s own signature curve — pick another to lock it across all four.
             </Text>
-          </ScrollView>
+          </View>
         ) : null}
 
         {tab === 'stats' ? (
-          <ScrollView
-            contentContainerStyle={styles.statsScroll}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-            style={styles.statsWrap}
-          >
+          <View style={styles.rows}>
             <View style={styles.chipRow}>
-              {STAT_FIELDS.map((field) => {
+              {tripEditor ? tripEditor.fields.map(([label]) => <Chip key={label} label={label} selected={tripEditor.selected.includes(label)} onPress={() => tripEditor.toggle(label)} disabled={tripEditor.selected.includes(label) ? tripEditor.selected.length === 1 : tripEditor.selected.length >= MAX_CARD_STATS} />) : STAT_FIELDS.map((field) => {
                 const selected = options.statKeys.includes(field.key);
                 const missing = !hasStatValue(statValues, field.key);
                 return (
@@ -283,7 +275,7 @@ export default function ShareCardControls({
                 );
               })}
             </View>
-            <View style={styles.chipRow}>
+            {tripEditor ? <View style={styles.field}><Text style={styles.fieldLabel}>Poster title</Text><TextInput accessibilityLabel="Trip poster title" style={styles.input} value={tripEditor.title} onChangeText={tripEditor.setTitle} maxLength={72} /></View> : <View style={styles.chipRow}>
               <Chip
                 label="Depth scale"
                 onPress={() => onOptionsChange({ showDepthAxis: !options.showDepthAxis })}
@@ -292,7 +284,7 @@ export default function ShareCardControls({
               <Text style={styles.hint}>
                 {`Pick up to ${MAX_CARD_STATS} (at least ${MIN_CARD_STATS}). Greyed-out stats aren’t recorded for this dive.`}
               </Text>
-            </View>
+            </View>}
             <View style={styles.field}>
               <Text style={styles.fieldLabel}>Signature</Text>
               <TextInput
@@ -308,24 +300,25 @@ export default function ShareCardControls({
                 value={options.watermark}
               />
             </View>
-          </ScrollView>
+          </View>
         ) : null}
-      </View>
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { gap: spacing.sm },
-  tabBar: { flexDirection: 'row', justifyContent: 'space-between' },
-  tab: { alignItems: 'center', flex: 1, gap: 6 },
+  wrap: { flexShrink: 0, gap: spacing.sm },
+  tabBar: { flexDirection: 'row', borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
+  tab: { alignItems: 'center', flex: 1, minHeight: 44, justifyContent: 'center', gap: 6 },
   tabLabel: { color: colors.faint, fontSize: 13, fontWeight: '800', letterSpacing: 0.2 },
   tabLabelSelected: { color: colors.text },
   tabRule: { backgroundColor: 'transparent', borderRadius: 2, height: 2, width: '100%' },
   tabRuleSelected: { backgroundColor: colors.cyan },
   // A fixed height, so switching tabs never resizes the preview above it —
   // the card would otherwise re-fit and visibly jump on every tab tap.
-  panel: { height: 96, justifyContent: 'center' },
+  panel: { flexGrow: 0, flexShrink: 0, overflow: 'hidden' },
+  panelContent: { paddingHorizontal: 2, paddingTop: 3, paddingBottom: 8 },
   rows: { gap: spacing.sm },
   segmented: {
     backgroundColor: colors.surface,
@@ -369,9 +362,7 @@ const styles = StyleSheet.create({
   chipDisabled: { opacity: 0.35 },
   chipLabel: { color: colors.muted, fontSize: 12.5, fontWeight: '800' },
   chipLabelSelected: { color: colors.black },
-  statsWrap: { flexGrow: 0 },
-  statsScroll: { gap: 8, paddingVertical: 2 },
-  hint: { color: colors.faint, flex: 1, fontSize: 11, lineHeight: 15 },
+  hint: { color: colors.faint, flexShrink: 1, fontSize: 11, lineHeight: 15 },
   field: { alignItems: 'center', flexDirection: 'row', gap: spacing.sm },
   fieldLabel: { color: colors.faint, fontSize: 11, fontWeight: '800', letterSpacing: 1, textTransform: 'uppercase' },
   input: {

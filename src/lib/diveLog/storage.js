@@ -49,6 +49,7 @@ export const DIVE_LOG_LOG_PREFIX = '@dmz-scuba/dive-log/log-v2/';
 export const DIVE_LOG_CORRECTIONS_KEY = '@dmz-scuba/dive-log/corrections-v1';
 export const DIVE_LOG_FINGERPRINT_PREFIX = '@dmz-scuba/dive-log/fingerprint-v1/';
 export const DIVE_LOG_LAST_DEVICE_PREFIX = '@dmz-scuba/dive-log/last-ble-device-v1/';
+export const DIVE_LOG_SAVED_DEVICES_KEY = '@dmz-scuba/dive-log/saved-ble-devices-v1';
 export const DIVE_LOG_MODEL_PREFIX = '@dmz-scuba/dive-log/known-model-v1/';
 export const DIVE_LOG_PRIORITY_KEY = '@dmz-scuba/dive-log/computer-priority-v1';
 export const DIVE_LOG_NEGATIVE_MATCH_KEY = '@dmz-scuba/dive-log/negative-v1';
@@ -83,7 +84,7 @@ function parseJson(raw, fallback) {
 // Bump whenever indexRowFromDive's shape or derived values change: useDiveLog
 // rebuilds the whole index when a stored row carries an older stamp. Cheaper
 // to reason about than remembering which field arrived in which version.
-export const INDEX_ROW_VERSION = 10;
+export const INDEX_ROW_VERSION = 11;
 
 /** The richest mix on the dive, used to classify air / nitrox / trimix. */
 function maxMixValue(mixes, key) {
@@ -188,6 +189,10 @@ export function indexRowFromDive(dive, logs = []) {
     updatedAt: dive.updatedAt,
     deletedAt: dive.deletedAt,
     siteName: dive.site?.name || '',
+    siteLocation: dive.site?.location || '',
+    siteCountry: dive.site?.country || '',
+    siteLatitude: dive.site?.latitude ?? null,
+    siteLongitude: dive.site?.longitude ?? null,
     // The linked dive site (atlas or pinned) and whether the link is verified — for site counts.
     siteId: dive.site?.siteId || '',
     siteVerification: dive.site?.verification?.status || '',
@@ -727,21 +732,41 @@ function lastDeviceKey(deviceName) {
 
 export async function saveLastDeviceId(deviceName, deviceId, storage = AsyncStorage) {
   if (!deviceName || !deviceId) return;
+  const known = await loadKnownDevices(storage);
+  const saved = { name: String(deviceName), id: String(deviceId) };
+  const next = known.some((d) => d.id === saved.id)
+    ? known.map((d) => d.id === saved.id ? saved : d)
+    : [...known, saved];
+  await storage.setItem(DIVE_LOG_SAVED_DEVICES_KEY, JSON.stringify(next));
   await storage.setItem(lastDeviceKey(deviceName), String(deviceId));
 }
 
-/** Every previously-connected {name, id} pair, for a "reconnect to a computer
- * you've used before" fallback offered alongside live scan results. */
+/** Saved computers are identified by peripheral ID, never by shared model name.
+ * Migrate successful connections once; an empty registry stays empty after forget. */
 export async function loadKnownDevices(storage = AsyncStorage) {
+  const raw = await storage.getItem(DIVE_LOG_SAVED_DEVICES_KEY);
+  if (raw !== null) {
+    const saved = JSON.parse(raw);
+    if (!Array.isArray(saved)) throw new Error('Saved computer list could not be read.');
+    return [...new Map(saved.filter((d) => typeof d?.id === 'string' && d.id && typeof d.name === 'string' && d.name)
+      .map((d) => [d.id, { id: d.id, name: d.name }])).values()];
+  }
   const keys = (await storage.getAllKeys()) || [];
   const mine = keys.filter((key) => key.startsWith(DIVE_LOG_LAST_DEVICE_PREFIX));
-  if (!mine.length) return [];
   const pairs = typeof storage.multiGet === 'function'
     ? await storage.multiGet(mine)
     : await Promise.all(mine.map(async (key) => [key, await storage.getItem(key)]));
-  return pairs
+  const known = [...new Map(pairs
     .map(([key, id]) => ({ name: key.slice(DIVE_LOG_LAST_DEVICE_PREFIX.length), id }))
-    .filter((d) => d.name && d.id);
+    .filter((d) => d.name && d.id).map((d) => [d.id, d])).values()];
+  await storage.setItem(DIVE_LOG_SAVED_DEVICES_KEY, JSON.stringify(known));
+  return known;
+}
+
+/** Only remove the shortcut; logbook records and OS Bluetooth bonds stay intact. */
+export async function forgetKnownDevice(deviceId, storage = AsyncStorage) {
+  const known = await loadKnownDevices(storage);
+  await storage.setItem(DIVE_LOG_SAVED_DEVICES_KEY, JSON.stringify(known.filter((d) => d.id !== deviceId)));
 }
 
 // ---------------------------------------------------------------------------
@@ -1064,6 +1089,7 @@ export async function clearAll(storage = AsyncStorage) {
     (key) => key === DIVE_LOG_INDEX_KEY
       || key === DIVE_LOG_CORRECTIONS_KEY
       || key === DIVE_LOG_NEGATIVE_MATCH_KEY
+      || key === DIVE_LOG_SAVED_DEVICES_KEY
       || key === V1_INDEX_KEY
       || key.startsWith(DIVE_LOG_DIVE_PREFIX)
       || key.startsWith(DIVE_LOG_LOG_PREFIX)

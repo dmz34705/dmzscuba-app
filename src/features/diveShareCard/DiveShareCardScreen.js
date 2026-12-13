@@ -18,6 +18,7 @@ import { PrimaryButton } from '../../components/Ui';
 import useKeyboardOverlap from '../../components/useKeyboardOverlap';
 import { colors, radii, spacing } from '../../theme';
 import ShareCardControls from './ShareCardControls';
+import TripPoster from './TripPoster';
 import ShareCardView from './ShareCardView';
 import { exportPixelSize, getAspectPreset, getTextScale, resolveStats } from './shareCardOptions';
 import useShareCardOptions from './useShareCardOptions';
@@ -43,13 +44,28 @@ try {
  * @param {object} props.dive  { samples, maxDepthMeters, title, subtitle, depthTop, depthBottom, values, photos }
  * @param {() => void} props.onClose
  */
-export default function DiveShareCardScreen({ dive, onClose }) {
+export default function DiveShareCardScreen({ dive = {}, trip, onClose }) {
   const insets = useSafeAreaInsets();
   // The signature field sits low in the sheet, so the keyboard would cover the
   // very text being typed. Lifting by the overlap shrinks the preview (which
   // fits itself to its box) rather than clipping the card.
   const keyboardOverlap = useKeyboardOverlap();
-  const [photoUri, setPhotoUri] = useState(null);
+  const [sheetHeight, setSheetHeight] = useState(0);
+  const availableHeight = sheetHeight - keyboardOverlap;
+  const panelHeight = Math.max(64, Math.min(204, Math.floor(availableHeight * 0.29), availableHeight - 256));
+  const [photoUri, setPhotoUri] = useState(trip?.photos?.[0]?.uri || null);
+  const [posterTitle, setPosterTitle] = useState(trip?.title || '');
+  const [tripStats, setTripStats] = useState(() => trip?.metrics.slice(0, 3).map(([label]) => label) || []);
+  const [coverZoom, setCoverZoom] = useState(1);
+  const tripEditor = trip && {
+    coverZoom, setCoverZoom,
+    title: posterTitle, setTitle: setPosterTitle, fields: trip.metrics, selected: tripStats,
+    toggle: label => setTripStats(current => {
+      if (current.includes(label)) return current.length > 1 ? current.filter(item => item !== label) : current;
+      return current.length < 4 ? [...current, label] : current;
+    }),
+  };
+  const [readyPhoto, setReadyPhoto] = useState(null);
   // Everything except the photo is remembered between dives, so a signature or
   // a favourite style is set once rather than on every share.
   const { applyOptions, loaded, options, setThemeKey, themeKey } = useShareCardOptions();
@@ -77,7 +93,7 @@ export default function DiveShareCardScreen({ dive, onClose }) {
 
   const aspect = getAspectPreset(options.aspectKey);
   const textScale = getTextScale(options.textKey);
-  const stats = useMemo(() => resolveStats(dive.values, options.statKeys), [dive.values, options.statKeys]);
+  const stats = useMemo(() => trip ? [] : resolveStats(dive.values, options.statKeys), [trip, dive.values, options.statKeys]);
 
   // 0 until both the box has been measured and the saved settings have
   // arrived — rendering before either would show a card at the wrong size or
@@ -93,7 +109,8 @@ export default function DiveShareCardScreen({ dive, onClose }) {
   const exportPixels = exportPixelSize(options.aspectKey);
   const exportWidth = exportPixels.width / PixelRatio.get();
 
-  const cardProps = {
+  const CardView = trip ? TripPoster : ShareCardView;
+  const cardProps = trip ? { themeKey, options, textScale, coverZoom, trip: { ...trip, metrics: trip.metrics.filter(([label]) => tripStats.includes(label)), title: posterTitle.trim() || trip.title }, photoUri, onPhotoError: () => { setPhotoUri(null); setError('Photo unavailable. Choose another cover.'); } } : {
     themeKey,
     textScale,
     detail: options.detailKey,
@@ -126,7 +143,7 @@ export default function DiveShareCardScreen({ dive, onClose }) {
     setPhotoUri(picked.assets[0].uri);
   };
 
-  const linkedPhotos = Array.isArray(dive.photos) ? dive.photos : [];
+  const linkedPhotos = trip?.photos || dive.photos || [];
   const pickLinkedPhoto = (uri) => {
     setError('');
     setPhotoUri(uri);
@@ -145,7 +162,7 @@ export default function DiveShareCardScreen({ dive, onClose }) {
         await MediaLibrary.Asset.create(uri);
       }
       if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(uri, { mimeType: 'image/jpeg', dialogTitle: 'Share dive' });
+        await Sharing.shareAsync(uri, { mimeType: 'image/jpeg', dialogTitle: trip ? 'Share trip' : 'Share dive' });
       }
     } catch (e) {
       setError(e?.message || 'Could not create the share card.');
@@ -156,9 +173,9 @@ export default function DiveShareCardScreen({ dive, onClose }) {
 
   return (
     <Modal animationType="slide" onRequestClose={onClose} presentationStyle="pageSheet" visible>
-      <View style={[styles.screen, { paddingBottom: keyboardOverlap }]}>
+      <View onLayout={event => setSheetHeight(event.nativeEvent.layout.height)} style={[styles.screen, { paddingBottom: keyboardOverlap }]}>
         <View style={styles.header}>
-          <Text style={styles.title}>Share this dive</Text>
+          <Text style={styles.title}>{trip ? 'Share this trip' : 'Share this dive'}</Text>
           <Pressable accessibilityLabel="Done" accessibilityRole="button" hitSlop={8} onPress={onClose}>
             <Text style={styles.doneText}>Done</Text>
           </Pressable>
@@ -176,7 +193,7 @@ export default function DiveShareCardScreen({ dive, onClose }) {
                 before onLayout has reported this box's size. */}
             <View onLayout={onPreviewLayout} style={styles.previewWrap}>
               {cardWidth > 0 ? (
-                <ShareCardView {...cardProps} height={Math.round(cardWidth * aspect.ratio)} width={cardWidth} />
+                <CardView {...cardProps} height={Math.round(cardWidth * aspect.ratio)} width={cardWidth} />
               ) : null}
             </View>
 
@@ -192,16 +209,19 @@ export default function DiveShareCardScreen({ dive, onClose }) {
                 copy is small now that ProfileCurve memoizes its geometry. */}
             {loaded ? (
               <View pointerEvents="none" style={styles.offscreenExport}>
-                <ShareCardView
+                <CardView
                   {...cardProps}
                   height={Math.round(exportWidth * aspect.ratio)}
                   ref={exportRef}
+                  onPhotoReady={() => setReadyPhoto(photoUri)}
                   width={exportWidth}
                 />
               </View>
             ) : null}
 
             <ShareCardControls
+              panelHeight={panelHeight}
+              tripEditor={tripEditor}
               linkedPhotos={linkedPhotos}
               onClearPhoto={() => setPhotoUri(null)}
               onOptionsChange={applyOptions}
@@ -218,7 +238,7 @@ export default function DiveShareCardScreen({ dive, onClose }) {
 
             <View style={[styles.actions, { paddingBottom: spacing.lg + (keyboardOverlap > 0 ? 0 : insets.bottom) }]}>
               <PrimaryButton
-                disabled={busy}
+                disabled={busy || !cardWidth || Boolean(trip && photoUri && readyPhoto !== photoUri)}
                 label={busy ? 'Working…' : 'Save & Share'}
                 onPress={saveAndShare}
                 style={styles.actionButton}
