@@ -34,6 +34,8 @@ This README serves two audiences:
 
 ## Current status
 
+Planned trip-planner follow-up: [local-first email/PDF imports and example-confirmation tests](docs/PLANNER_IMPORT_PLAN.md).
+
 This is a **beta prerelease**, not a store-ready stable release. The pre-alpha
 label previously lagged behind development; this milestone records the current
 state without inventing intermediate releases. The app version is `0.1.0` in
