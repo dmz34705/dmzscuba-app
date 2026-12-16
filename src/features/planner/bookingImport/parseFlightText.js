@@ -158,7 +158,8 @@ function readFlight(text, flight, start, end, tokens) {
 const completeness = (flight) => ['from', 'to', 'startDate', 'startTime', 'endTime'].filter((key) => flight[key]).length;
 
 export function parseFlightText(input, { today } = {}) {
-  const text = normalizeEmailText(input);
+  // A changed booking can retain its original route in the subject or printed email title.
+  const text = normalizeEmailText(input).replace(/^Subject:.*$|^Your trip confirmation\s*\([A-Z]{3}\s*(?:-|→|to)\s*[A-Z]{3}\).*$/gmi, '');
   const fallback = mostMentionedAirline(text);
   const tokens = { dates: findDates(text, today), times: findTimes(text), airports: findAirports(text) };
   const numbers = findFlightNumbers(text, fallback);
@@ -173,6 +174,19 @@ export function parseFlightText(input, { today } = {}) {
   const score = (list) => list.reduce((sum, flight) => sum + completeness(flight), 0);
   const after = read(true), before = read(false);
   const candidates = score(before) > score(after) ? before : after;
+  // American's flight number can sit in the middle of a two-column flight card: departure
+  // above it, arrival below it. Neither a before-only nor an after-only read covers that card.
+  numbers.forEach((flight, i) => {
+    const date = lastBefore(tokens.dates, flight.index);
+    if (!date || (i > 0 && date.index <= numbers[i - 1].index)) return;
+    const nextDate = tokens.dates.find((entry) => entry.index > flight.index);
+    const end = Math.min(nextDate?.index ?? text.length, numbers[i + 1]?.index ?? text.length, flight.index + 600);
+    const airports = within(tokens.airports.bare, date.index, end);
+    const times = within(tokens.times, date.index, end);
+    if (airports.length !== 2 || times.length !== 2 || airports[0].index >= flight.index || airports[1].index <= flight.index) return;
+    const surrounding = readFlight(text, flight, date.index, end, tokens);
+    if (completeness(surrounding) > completeness(candidates[i])) candidates[i] = surrounding;
+  });
 
   // Emails repeat flights (summary + details): keep the most complete copy of each.
   const byKey = new Map();

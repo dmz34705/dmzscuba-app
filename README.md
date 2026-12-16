@@ -34,6 +34,8 @@ This README serves two audiences:
 
 ## Current status
 
+Planned trip-planner follow-up: [local-first email/PDF imports and example-confirmation tests](docs/PLANNER_IMPORT_PLAN.md).
+
 This is a functional **pre-alpha**, not a store-ready release. The major native
 workflows are implemented and covered by focused regression scripts, but the app
 still needs broader physical-device testing, accessibility work, content review,

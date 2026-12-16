@@ -8,6 +8,29 @@ const E = loadSourceModule(path.join(root, 'features/planner/bookingImport/email
 const today = '2026-09-26';
 const pick = (flight) => [flight.title, flight.from, flight.to, flight.startDate, flight.startTime, flight.endDate, flight.endTime].join(' ');
 
+// A changed American booking keeps the original route in the email subject.
+const changedFlight = `American Airlines
+Subject: Your trip confirmation (ORD - TPA)
+Issued: October 21, 2026
+Your trip confirmation and receipt
+Confirmation code: ABC123
+Friday, October 23, 2026
+TPA
+Tampa
+7:22 PM
+AA 1101
+ORD
+Chicago O'Hare
+9:30 PM
+Seat: 31F`;
+{
+  const result = F.parseFlightText(changedFlight, { today: '2026-10-23' });
+  assert.deepEqual(result.flights.map(pick), ['AA 1101 TPA ORD 2026-10-23 19:22 2026-10-23 21:30'], 'Flight details override a stale subject route.');
+  assert.equal(result.complete, true);
+  const printedEmail = changedFlight.replace('Subject: ', '');
+  assert.deepEqual(F.parseFlightText(printedEmail, { today }).flights.map(pick), result.flights.map(pick), 'Printed email titles must not override the flight card either.');
+}
+
 // 1. Pasted United-style email: city names with codes in parentheses, a connection out and one home.
 {
   const email = `Thanks for choosing United. A receipt of your purchase is shown below.
@@ -125,6 +148,9 @@ DL 7811 operated by Philippine Airlines`;
 // 7. Choosing between the phone's parser and smart import.
 const R = loadSourceModule(path.join(root, 'features/planner/bookingImport/readBooking.js'), root);
 (async () => {
+  const updatedBooking = await R.readBooking({ raw: changedFlight, signedIn: false, today });
+  assert.equal(updatedBooking.source, 'device');
+  assert.deepEqual(updatedBooking.items.map(pick), ['AA 1101 TPA ORD 2026-10-23 19:22 2026-10-23 21:30']);
   const good = 'Confirmation: KX7Q2M\nUA 1234 Sat, Nov 07, 2026 06:00 AM (ORD) → 08:45 AM (IAH)';
   const partial = 'Your flight UA 88 on Nov 7 from Houston (IAH) to Bonaire (BON) is confirmed. Confirmation ABC12D.';
   let calls = [];
