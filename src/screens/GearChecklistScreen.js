@@ -10,6 +10,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
@@ -485,6 +486,7 @@ const FORM_SECTIONS = [
 ];
 
 function GearItemForm({ item, items = [], setups, defaultSetupId, presetCategory, onBack, onDelete, onSave, fromLogbook = false }) {
+  const { width } = useWindowDimensions();
   const isEditing = Boolean(item?.id);
   const [draft, setDraft] = useState(() => ({
     ...emptyGearItem(),
@@ -585,15 +587,26 @@ function GearItemForm({ item, items = [], setups, defaultSetupId, presetCategory
   const isBcd = draft.category === 'BCD';
   const isExposure = draft.category === 'Exposure suit';
   const isUndergarment = draft.category === 'Undergarment';
+  const useCompactTabs = width < 600;
   const configurationOptions = isRegulator ? REGULATOR_CONFIGURATIONS : isCylinder ? TANK_CONFIGURATIONS : isBcd ? BCD_STYLES : isExposure ? EXPOSURE_SUIT_TYPES : isUndergarment ? UNDERGARMENT_STYLES : [];
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.screen}>
       <ScreenHeader eyebrow="GEAR LOCKER" title={isEditing ? 'Edit Gear' : 'Add Gear'} onBack={onBack} />
-      <ScrollView horizontal contentContainerStyle={styles.formTabs} showsHorizontalScrollIndicator={false} style={styles.formTabsScroll}>
-        {FORM_SECTIONS.map((section) => (
-          <SecondaryButton key={section.key} label={section.label} onPress={() => setActiveSection(section.key)} selected={activeSection === section.key} style={styles.formTab} />
-        ))}
-      </ScrollView>
+      {useCompactTabs ? (
+        <View style={styles.formTabsScroll}>
+          <View style={[styles.formTabs, styles.formTabsWrapped]}>
+            {FORM_SECTIONS.map((section) => (
+              <SecondaryButton key={section.key} label={section.label} onPress={() => setActiveSection(section.key)} selected={activeSection === section.key} style={[styles.formTab, styles.formTabWrapped]} />
+            ))}
+          </View>
+        </View>
+      ) : (
+        <ScrollView horizontal contentContainerStyle={styles.formTabs} showsHorizontalScrollIndicator={false} style={styles.formTabsScroll}>
+          {FORM_SECTIONS.map((section) => (
+            <SecondaryButton key={section.key} label={section.label} onPress={() => setActiveSection(section.key)} selected={activeSection === section.key} style={styles.formTab} />
+          ))}
+        </ScrollView>
+      )}
       <ScrollView contentContainerStyle={styles.formContent} keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         {activeSection === 'identity' ? (
           <FieldSection title="Identity & readiness" body="The essentials you need to recognize this item and know whether it should enter the water.">
@@ -1389,7 +1402,9 @@ const styles = StyleSheet.create({
   setupPickerFooter: { backgroundColor: colors.surfaceGlass, borderTopColor: colors.lineStrong, borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.md, paddingTop: spacing.sm },
   formTabsScroll: { borderBottomColor: colors.line, borderBottomWidth: StyleSheet.hairlineWidth, flexGrow: 0 },
   formTabs: { gap: 7, paddingHorizontal: spacing.md, paddingVertical: 10 },
+  formTabsWrapped: { flexDirection: 'row', flexWrap: 'wrap' },
   formTab: { minHeight: 38, paddingHorizontal: 13, paddingVertical: 8 },
+  formTabWrapped: { paddingHorizontal: 6, width: '23%' },
   footer: { borderTopColor: colors.line, borderTopWidth: StyleSheet.hairlineWidth, gap: 10, padding: spacing.md },
   pageTitle: { color: colors.text, fontSize: 29, fontWeight: '900', letterSpacing: -0.7, lineHeight: 34 },
   pageBody: { color: colors.muted, fontSize: 14, lineHeight: 21, marginBottom: 16, marginTop: 6 },
