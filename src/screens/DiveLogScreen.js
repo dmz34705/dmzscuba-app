@@ -64,6 +64,7 @@ import { describeDiveSort, sortDiveRows } from '../lib/diveLog/sortDives';
 import { computeDiveLogStats } from '../lib/diveLog/stats';
 import { computeDiveTrends } from '../lib/diveLog/diveTrends';
 import { deriveDiveTrips, formatTripDateRange } from '../lib/diveLog/trips';
+import { shareTripReport } from '../features/diveLog/shareTripReport';
 import { indexRowFromDive } from '../lib/diveLog/storage';
 import { buildTripDebrief, matchPlanToTrip } from '../features/diveIntelligence/model';
 import { loadPlannerState } from '../features/planner/usePlanner';
@@ -1416,6 +1417,8 @@ function TripDetailView({ trip, renameTrip, namesLoaded, units, getDive, onOpenD
   const [nameDraft, setNameDraft] = useState(null);
   const [savingName, setSavingName] = useState(false);
   const [sharingTrip, setSharingTrip] = useState(false);
+  const [exportingReport, setExportingReport] = useState(false);
+  const reportExporting = useRef(false);
   const [tripPhotos, setTripPhotos] = useState([]);
   const [matchedPlan, setMatchedPlan] = useState(null);
   useEffect(() => {
@@ -1456,6 +1459,26 @@ function TripDetailView({ trip, renameTrip, namesLoaded, units, getDive, onOpenD
   const stats = computeDiveLogStats(statRows);
   const trends = computeDiveTrends(statRows);
   const debrief = fullRows ? buildTripDebrief(fullRows, allRows, matchedPlan, manualBaseline) : null;
+  const exportReport = async () => {
+    if (reportExporting.current) return;
+    reportExporting.current = true;
+    setExportingReport(true);
+    try {
+      const bundles = await Promise.all(trip.rows.map(row => getDive(row.id)));
+      if (bundles.some(bundle => !bundle?.dive)) throw new Error('Some dives could not be loaded. Please try again so the report includes the complete trip.');
+      await shareTripReport(trip, bundles, { units });
+    } catch (error) {
+      Alert.alert('Could not export trip report', error?.message || 'Please try again.');
+    } finally {
+      reportExporting.current = false;
+      setExportingReport(false);
+    }
+  };
+  const chooseTripShare = () => Alert.alert('Share trip', 'Share a photo card or a detailed PDF with trip totals, daily dives, profiles and logbook notes. The report includes saved buddy names and notes.', [
+    { text: 'Photo card', onPress: () => setSharingTrip(true) },
+    { text: 'Detailed PDF report', onPress: exportReport },
+    { text: 'Cancel', style: 'cancel' },
+  ]);
   return (
     <>
       <View style={styles.tripDetailHead}>
@@ -1469,7 +1492,7 @@ function TripDetailView({ trip, renameTrip, namesLoaded, units, getDive, onOpenD
         </>}
         <Text style={styles.tripMeta}>{`${trip.rows.length} ${trip.rows.length === 1 ? 'dive' : 'dives'} across ${trip.diveDays} ${trip.diveDays === 1 ? 'day' : 'days'}`}</Text>
       </View>
-      <PrimaryButton label="Share trip" onPress={() => setSharingTrip(true)} disabled={!fullRows} />
+      <PrimaryButton label={exportingReport ? 'Preparing trip report…' : 'Share trip'} onPress={chooseTripShare} disabled={!fullRows || exportingReport} />
       {sharingTrip ? <DiveShareCardScreen onClose={() => setSharingTrip(false)} trip={{
         title: trip.name, date: formatTripDateRange(trip.startTime, trip.endTime), days: trip.diveDays,
         photos: [...new Map(tripPhotos.map(photo => [photo.uri, photo])).values()],
