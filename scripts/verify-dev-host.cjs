@@ -47,7 +47,7 @@ assert.ok(host.children[0].args.includes('https://scuba.example'));
 host.children[0].stdout.emit('line', JSON.stringify({ msg: 'started tunnel', url: 'https://scuba.example' }));
 const metro = host.children[1];
 assert.equal(metro.command, 'node.exe');
-assert.ok(metro.args[0].endsWith('/expo/bin/cli'));
+assert.ok(metro.args[0].split(path.sep).join('/').endsWith('/expo/bin/cli'));
 assert.ok(metro.args.includes('--dev-client'));
 assert.ok(metro.args.includes('--localhost'));
 assert.equal(metro.args[metro.args.indexOf('--port') + 1], '8082');

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { DEFAULT_PROFILE } from '../../lib/accountProfile';
+import { SETTINGS_PENDING_STORAGE_KEY, shouldUploadPendingSettings, syncedSettingsKey } from '../../lib/appSettings';
 import { prepareAccountData, releaseDeletedAccountData, startAccountDataSync, stopAccountDataSync } from '../../lib/accountDataSync';
 import { sanitizeLayout } from '../layout/layoutPreferences';
 import {
@@ -41,12 +43,17 @@ export default function useAccountSession({ appSettings, settingsLoaded, onRemot
   const onRemoteSettingsRef = useRef(onRemoteSettings);
   const preparedOwnerRef = useRef(null);
   const retryRestoreRef = useRef(false);
+  // The signed-in diver, and the synced settings the account is known to hold.
+  const ownerRef = useRef(null);
+  const confirmedKeyRef = useRef(null);
   appSettingsRef.current = appSettings;
   onRemoteSettingsRef.current = onRemoteSettings;
 
   const resetSessionState = useCallback(() => {
     stopAccountDataSync();
     preparedOwnerRef.current = null;
+    ownerRef.current = null;
+    confirmedKeyRef.current = null;
     setAccount(null);
     setAuthStatus('signedOut');
     setSettingsSyncReady(false);
@@ -60,10 +67,17 @@ export default function useAccountSession({ appSettings, settingsLoaded, onRemot
     }
     setAccount(accountData);
     setProfile((current) => profileFromAccount(accountData?.profile, current));
-    if (accountData?.appSettings) {
+    const userId = accountData?.profile?.userId || null;
+    ownerRef.current = userId;
+    const pending = await AsyncStorage.getItem(SETTINGS_PENDING_STORAGE_KEY).then((raw) => (raw ? JSON.parse(raw) : null)).catch(() => null);
+    if (accountData?.appSettings && !shouldUploadPendingSettings(pending, userId)) {
+      if (pending) await AsyncStorage.removeItem(SETTINGS_PENDING_STORAGE_KEY).catch(() => {});
       onRemoteSettingsRef.current(accountData.appSettings);
+      confirmedKeyRef.current = syncedSettingsKey(accountData.appSettings);
     } else {
-      await saveAccountSettings(appSettingsRef.current);
+      // No account copy yet, or this phone holds a newer change the account never confirmed:
+      // the phone's settings win. The save effect retries if this upload fails.
+      await saveAccountSettings(appSettingsRef.current).catch(() => {});
     }
     setSettingsSyncReady(true);
     setSettingsSyncStatus('synced');
@@ -117,6 +131,12 @@ export default function useAccountSession({ appSettings, settingsLoaded, onRemot
   useEffect(() => {
     if (!settingsLoaded || authStatus !== 'signedIn' || !settingsSyncReady) return undefined;
     let active = true;
+    const localKey = syncedSettingsKey(appSettings);
+    // Mark the change unconfirmed straight away, before the save delay: if the app is closed
+    // or the save fails, the next start uploads this instead of restoring the account's copy.
+    if (localKey !== confirmedKeyRef.current && ownerRef.current) {
+      AsyncStorage.setItem(SETTINGS_PENDING_STORAGE_KEY, JSON.stringify({ userId: ownerRef.current, at: new Date().toISOString() })).catch(() => {});
+    }
     setSettingsSyncStatus('saving');
     const timeoutId = setTimeout(() => {
       saveAccountSettings(appSettings)
@@ -124,6 +144,10 @@ export default function useAccountSession({ appSettings, settingsLoaded, onRemot
           if (!active) return;
           const remoteLayout = response?.appSettings?.layout;
           const confirmed = remoteLayout && JSON.stringify(sanitizeLayout(remoteLayout)) === JSON.stringify(sanitizeLayout(appSettings.layout));
+          if (confirmed) {
+            confirmedKeyRef.current = syncedSettingsKey(response.appSettings);
+            if (confirmedKeyRef.current === localKey) AsyncStorage.removeItem(SETTINGS_PENDING_STORAGE_KEY).catch(() => {});
+          }
           setSettingsSyncStatus(confirmed ? 'synced' : 'error');
         })
         .catch((error) => {

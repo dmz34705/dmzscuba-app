@@ -16,6 +16,7 @@ import * as ImagePicker from 'expo-image-picker';
 
 import { PrimaryButton } from '../../components/Ui';
 import useKeyboardOverlap from '../../components/useKeyboardOverlap';
+import useStablePreviewBox from '../../components/useStablePreviewBox';
 import { colors, radii, spacing } from '../../theme';
 import ShareCardControls from './ShareCardControls';
 import TripPoster from './TripPoster';
@@ -83,11 +84,8 @@ export default function DiveShareCardScreen({ dive = {}, trip, onClose }) {
   // ScrollView: RN bakes flexGrow/flexShrink: 1 into every ScrollView
   // (ScrollView.js baseHorizontal/baseVertical), so a sibling scroll row will
   // silently swallow this column's free height unless it pins flexGrow: 0.
-  const [previewBox, setPreviewBox] = useState(null);
-  const onPreviewLayout = useCallback((e) => {
-    const { width, height } = e.nativeEvent.layout;
-    setPreviewBox((prev) => (prev && prev.width === width && prev.height === height ? prev : { width, height }));
-  }, []);
+  // Held still while the keyboard is up (custom stat text), so typing never resizes the card.
+  const { box: previewBox, onLayout: onPreviewLayout, pinnedOffset } = useStablePreviewBox(keyboardOverlap);
 
   const available = MediaLibrary != null && Sharing != null && captureRef != null;
 
@@ -193,9 +191,12 @@ export default function DiveShareCardScreen({ dive = {}, trip, onClose }) {
                 before onLayout has reported this box's size. */}
             <View onLayout={onPreviewLayout} style={styles.previewWrap}>
               {cardWidth > 0 ? (
-                <CardView {...cardProps} height={Math.round(cardWidth * aspect.ratio)} width={cardWidth} />
+                <View style={pinnedOffset(cardWidth, Math.round(cardWidth * aspect.ratio))}>
+                  <CardView {...cardProps} height={Math.round(cardWidth * aspect.ratio)} width={cardWidth} />
+                </View>
               ) : null}
-            </View>
+              {/* Over the preview, not between the controls: an error must not resize the card. */}
+              </View>
 
             {/* Off-screen (not hidden via opacity — a 0-opacity view snapshots
                 as blank, since the capture reads the actual rendered layer),
@@ -261,18 +262,21 @@ const styles = StyleSheet.create({
   body: { color: colors.muted, fontSize: 13, lineHeight: 19, textAlign: 'center' },
   // marginVertical, not padding: onLayout reports the border box, so padding
   // here would be counted as space the card could use and then clip it.
-  previewWrap: { alignItems: 'center', flex: 1, justifyContent: 'center', marginVertical: spacing.sm },
+  previewWrap: { alignItems: 'center', flex: 1, justifyContent: 'center', marginVertical: spacing.sm, overflow: 'hidden' },
   offscreenExport: { left: -9999, position: 'absolute', top: 0 },
   error: {
-    backgroundColor: 'rgba(255,127,127,0.1)',
+    backgroundColor: 'rgba(40,8,8,0.92)',
     borderColor: 'rgba(255,127,127,0.35)',
     borderRadius: radii.sm,
     borderWidth: 1,
     color: colors.danger,
     fontSize: 12,
     lineHeight: 18,
-    marginTop: spacing.sm,
+    bottom: 0,
+    left: 0,
     padding: 10,
+    position: 'absolute',
+    right: 0,
   },
   actions: {
     backgroundColor: colors.background,

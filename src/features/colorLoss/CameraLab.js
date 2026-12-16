@@ -40,7 +40,7 @@ export default function CameraLab({ depth, clarity, width, height }) {
     <View style={[styles.frame, { width, height }]}>
       {attemptingLive ? (
         <>
-          <CameraPreview matrix={matrix} style={{ position: 'absolute', top: 0, left: 0, width, height }} onCameraReady={() => { console.log('[ColorLossCamera] onCameraReady (JS)'); setReady(true); }} onCameraError={(e) => { console.log('[ColorLossCamera] onCameraError (JS)', e.nativeEvent); setError(e.nativeEvent.message); }} />
+          <CameraPreview matrix={matrix} style={{ position: 'absolute', top: 0, left: 0, width, height }} onCameraReady={() => { setReady(true); }} onCameraError={(e) => { setError(e.nativeEvent.message); }} />
           {!ready ? <View pointerEvents="none" style={styles.message}><ActivityIndicator color={colors.cyan} /><Text style={styles.body}>Starting camera…</Text></View> : null}
           <View pointerEvents="box-none" style={styles.controls}>
             <View pointerEvents="none" style={styles.badge}><Text style={styles.badgeText}>{compare ? 'SURFACE REFERENCE' : 'SIMULATED UNDERWATER COLOR'}</Text></View>

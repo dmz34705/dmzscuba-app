@@ -127,6 +127,26 @@ export function hydrateAppSettings(storedValue) {
 // location logging depends on this phone's permission, and graph styling is a display preference.
 export const ACCOUNT_SYNCED_SETTINGS = Object.freeze(['depthUnit', 'gasVolumeUnit', 'pressureUnit', 'temperatureUnit', 'trimixMode', 'layout']);
 
+// The account-synced part of the settings, as a comparable string.
+export function syncedSettingsKey(settings) {
+  const clean = sanitizeAppSettings(settings);
+  return JSON.stringify(ACCOUNT_SYNCED_SETTINGS.map((key) => clean[key]));
+}
+
+// Set while a change to the synced settings has not yet been confirmed by the account. On the
+// next start the phone's copy is then uploaded instead of being replaced by the older account copy
+// (closing the app within the save delay, or a failed save, used to lose Home layout changes).
+export const SETTINGS_PENDING_STORAGE_KEY = '@dmz-scuba/app-settings-pending/v1';
+
+/**
+ * Whether this phone's settings should overwrite the account's on sign-in: only when the
+ * unconfirmed change was made while signed in to this same account, so one diver's layout is
+ * never pushed into another diver's account.
+ */
+export function shouldUploadPendingSettings(pending, userId) {
+  return !!userId && !!pending && typeof pending === 'object' && pending.userId === userId;
+}
+
 /**
  * Apply settings downloaded from the account without resetting this phone's own settings.
  * Replacing wholesale turned background location logging off (the account has no such field)

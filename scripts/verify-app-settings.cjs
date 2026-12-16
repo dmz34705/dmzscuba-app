@@ -77,4 +77,13 @@ assert.equal(custom.layout.home[0], 'learning');
 assert.deepEqual(settings.mergeAccountSettings(custom, { depthUnit: 'm' }).layout, custom.layout, 'Legacy server settings cannot erase a local layout.');
 assert.deepEqual(settings.mergeAccountSettings(phone, { layout: custom.layout }).layout, custom.layout);
 assert.deepEqual(settings.sanitizeAppSettings({ layout: { quickAccess: [] } }).layout.quickAccess, []);
+// An unconfirmed local change wins on the next sign-in only for the account it was made in.
+assert.equal(settings.shouldUploadPendingSettings({ userId: 'diver-a' }, 'diver-a'), true);
+assert.equal(settings.shouldUploadPendingSettings({ userId: 'diver-a' }, 'diver-b'), false, 'never push one diver layout into another account');
+assert.equal(settings.shouldUploadPendingSettings(null, 'diver-a'), false);
+assert.equal(settings.shouldUploadPendingSettings({ userId: 'diver-a' }, null), false);
+const withNitrox = settings.sanitizeAppSettings({ layout: { quickAccess: ['nitrox-analyzer', 'dive-log'] } });
+assert.deepEqual(withNitrox.layout.quickAccess, ['nitrox-analyzer', 'dive-log']);
+assert.notEqual(settings.syncedSettingsKey(withNitrox), settings.syncedSettingsKey(settings.DEFAULT_APP_SETTINGS));
+assert.equal(settings.syncedSettingsKey({ ...withNitrox, locationLoggingEnabled: true }), settings.syncedSettingsKey(withNitrox), 'phone-only settings are not part of the synced key');
 console.log('App settings checks passed.');

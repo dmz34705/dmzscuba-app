@@ -33,6 +33,8 @@ export function bulkDeletion({ local, remote, state, min = 10, share = 0.1 }) {
   return null;
 }
 
+const REJECTED_RECORD_STATUSES = [400, 413, 422];
+
 export async function reconcile({ local, remote, state, request, persist, apply, current, active, makeId, confirmBulk = false }) {
   const keyOf = (r) => `${r.kind}/${r.id}`;
   const locals = new Map(local.map((r) => [keyOf(r), r]));
@@ -72,6 +74,9 @@ export async function reconcile({ local, remote, state, request, persist, apply,
       continue;
     }
     if (state.conflicts[key]) continue;
+    // The server refused this exact version before (too large, invalid). Leave it on the phone and
+    // try again only once it changes, instead of failing every pass on it.
+    if (state.rejected?.[key]?.value === value) continue;
     const previous = state.pending[key];
     const mutationId = previous?.value === value ? previous.mutationId : makeId();
     state.pending[key] = { mutationId, value };
@@ -89,10 +94,23 @@ export async function reconcile({ local, remote, state, request, persist, apply,
       delete state.pending[key]; delete state.conflicts[key];
       await persist(state);
     } catch (error) {
-      if (error.status !== 409 || !error.record) throw error;
-      state.conflicts[key] = { local: here, remote: error.record };
+      if (error.status === 409 && error.record) {
+        state.conflicts[key] = { local: here, remote: error.record };
+        await persist(state);
+        continue;
+      }
+      // A refusal of this one record (413 too large, 400 invalid) must not stop the records after
+      // it from syncing. Sign-in, server and network failures still end the pass and retry later.
+      if (!REJECTED_RECORD_STATUSES.includes(error.status)) throw error;
+      state.rejected = state.rejected || {};
+      state.rejected[key] = { value, status: error.status, message: String(error.message || '').slice(0, 200), at: new Date().toISOString() };
+      delete state.pending[key];
       await persist(state);
     }
   }
-  return { changed, conflicts: Object.keys(state.conflicts).length };
+  if (state.rejected) {
+    // Forget refusals for records that are gone or have synced since.
+    for (const key of Object.keys(state.rejected)) if (!keys.has(key) || state.records[key]?.value === state.rejected[key].value) delete state.rejected[key];
+  }
+  return { changed, conflicts: Object.keys(state.conflicts).length, rejected: Object.keys(state.rejected || {}).length };
 }

@@ -12,6 +12,7 @@ export function createAiRequestId(feature = 'ai') {
 
 export function logAiDiagnostic(event, details = {}) {
   // Never pass prompts, photos, booking text, tokens, email addresses, or user IDs.
+  if (typeof __DEV__ === 'undefined' || !__DEV__) return;
   console.info('DMZ AI diagnostic', JSON.stringify({
     timestamp: new Date().toISOString(),
     event: safeLabel(event, 'event'),

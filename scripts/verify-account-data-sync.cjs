@@ -37,5 +37,26 @@ const source = fs.readFileSync(path.join(__dirname,'../src/lib/accountSyncEngine
   local.set('gear/g1',row('Offline draft')); cloud.clear(); state = { records:{},pending:{},conflicts:{} };
   await assert.rejects(run({ request:async () => { throw new Error('Offline'); } }),/Offline/);
   assert.equal(state.pending['gear/g1'].mutationId,'mutation'); assert.equal(local.get('gear/g1').data.name,'Offline draft');
+  // One record the server refuses (too large) must not stop the records after it from syncing.
+  {
+    const uploads = []; let sent = 0; const st = { records:{},pending:{},conflicts:{} };
+    const rows = [{ kind:'dive',id:'big',data:{ id:'big',samples:'x' },deleted:false },{ kind:'dive',id:'small',data:{ id:'small' },deleted:false }];
+    const req = async (route,options) => {
+      sent++;
+      if (route === '/dive/big') throw Object.assign(new Error('This record is too large to sync.'),{ status:413 });
+      uploads.push(route); return { record:{ ...JSON.parse(options.body),kind:'dive',id:'small',revision:1 } };
+    };
+    const go = (list = rows) => reconcile({ local:list,remote:[],state:st,request:req,persist:async () => {},apply:async () => {},
+      current:async () => null,active:() => true,makeId:() => 'm' });
+    const first = await go();
+    assert.deepEqual(uploads,['/dive/small'],'records after a refused one still upload');
+    assert.equal(first.rejected,1);
+    const afterFirst = sent; await go();
+    assert.equal(sent,afterFirst,'an unchanged refused record is not resent every pass');
+    await go([{ ...rows[0],data:{ id:'big',samples:'y' } },rows[1]]);
+    assert.equal(sent,afterFirst + 1,'an edited refused record is tried again');
+    await assert.rejects(reconcile({ local:[rows[1]],remote:[],state:{ records:{},pending:{},conflicts:{} },persist:async () => {},apply:async () => {},
+      current:async () => null,active:() => true,makeId:() => 'm',request:async () => { throw Object.assign(new Error('Down'),{ status:503 }); } }),/Down/,'server failures still stop the pass');
+  }
   console.log('PASS: upload, no-op, local attachment preservation, download, conflicts, deletion, fresh install, concurrent edits, and offline queue.');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

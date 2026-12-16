@@ -7,7 +7,7 @@
 // pin, and reports changes up. DivePhotoShareScreen owns all of the state.
 
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import Slider from '@react-native-community/slider';
 import Svg, { Circle, Path } from 'react-native-svg';
 
@@ -233,6 +233,7 @@ export default function PhotoOverlayControls({
   onDrawSignature,
   bottomInset = 0,
 }) {
+  const { fontScale } = useWindowDimensions();
   // A slider driven by its own position while the finger is down; feeding the
   // resolved value back every frame makes the thumb stutter.
   const [sliding, setSliding] = useState(false);
@@ -242,7 +243,7 @@ export default function PhotoOverlayControls({
 
   return (
     <View style={[styles.wrap, { paddingBottom: Math.max(bottomInset, spacing.sm) }]}>
-      <View style={styles.toolArea}>
+      <View style={[styles.toolArea, { height: toolAreaHeight(fontScale) }]}>
         {tool === 'crop' ? (
           <>
             <ChipStrip>
@@ -491,6 +492,11 @@ export default function PhotoOverlayControls({
 // Fixed height for the tool strip, so switching tools never resizes the photo
 // above it.
 const TOOL_AREA_HEIGHT = 96;
+// Still one fixed height per text size (switching tools never resizes the photo), but taller at
+// larger iOS text sizes so labels and sliders aren't clipped. Capped so the photo keeps most of the screen.
+function toolAreaHeight(fontScale) {
+  return Math.round(TOOL_AREA_HEIGHT * Math.min(1.7, Math.max(1, fontScale || 1)));
+}
 
 const styles = StyleSheet.create({
   wrap: { backgroundColor: '#000', paddingHorizontal: spacing.md },

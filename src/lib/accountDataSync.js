@@ -199,8 +199,9 @@ export async function syncAccountData(options) {
       persist: (value) => AsyncStorage.setItem(`${ROOT}state/${userId}`, JSON.stringify(value)),
       apply: async (record) => { await apply(record); applied = true; }, current, active, makeId: createId });
     if (!active()) return;
-    announce({ state: result.conflicts ? 'conflict' : 'synced', bulk: null, conflicts: result.conflicts,
-      lastSyncedAt: new Date().toISOString(), message: result.conflicts ? `${result.conflicts} changed records need your review. Both versions are saved.` : 'Logbook, gear, and trip plans are synced to your account.' });
+    const notSynced = result.rejected ? ` ${result.rejected} ${result.rejected === 1 ? 'record is' : 'records are'} too large to sync and ${result.rejected === 1 ? 'stays' : 'stay'} on this phone only.` : '';
+    announce({ state: result.conflicts ? 'conflict' : 'synced', bulk: null, conflicts: result.conflicts, rejected: result.rejected || 0,
+      lastSyncedAt: new Date().toISOString(), message: (result.conflicts ? `${result.conflicts} changed records need your review. Both versions are saved.` : 'Logbook, gear, and trip plans are synced to your account.') + notSynced });
   })().catch((error) => {
     if (active()) announce({ state: 'error', message: error.message || 'Sync will retry when connected. Your device data is safe.' });
   }).finally(async () => {
@@ -217,6 +218,17 @@ export async function nextSyncConflict() {
   const key = Object.keys(state.conflicts)[0];
   return key ? { key, ...state.conflicts[key] } : null;
 }
+// Each resolution keeps both full versions (a dive's samples included). Keep the newest ones only,
+// so the archive can't grow without limit on the phone.
+export const RESOLVED_ARCHIVE_LIMIT = 25;
+async function pruneResolvedArchive(userId) {
+  const prefix = `${ROOT}resolved/${userId}/`;
+  const keys = (await AsyncStorage.getAllKeys()).filter((key) => key.startsWith(prefix));
+  // Keys start with Date.now(), so a numeric sort is oldest first.
+  keys.sort((a, b) => Number(a.slice(prefix.length).split('-')[0]) - Number(b.slice(prefix.length).split('-')[0]));
+  const stale = keys.slice(0, Math.max(0, keys.length - RESOLVED_ARCHIVE_LIMIT));
+  if (stale.length) await AsyncStorage.multiRemove(stale);
+}
 export async function resolveSyncConflict(key, choice) {
   if (running) await running;
   const userId = owner;
@@ -225,6 +237,7 @@ export async function resolveSyncConflict(key, choice) {
   const conflict = state?.conflicts[key]; if (!conflict) return;
   // Keep both original versions in a local recovery archive, including after resolution.
   await AsyncStorage.setItem(`${ROOT}resolved/${userId}/${Date.now()}-${createId()}`, JSON.stringify(conflict));
+  await pruneResolvedArchive(userId).catch(() => {});
   const remote = conflict.remote;
   state.records[key] = { revision: remote.revision, value: remote.deleted ? 'deleted' : `active:${canonical(remote.data, remote.kind)}` };
   if (choice === 'cloud') { await apply(remote); await rebuildIndex(); changed(); }

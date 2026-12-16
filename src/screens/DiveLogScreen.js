@@ -936,7 +936,7 @@ async function openLandscapeProfile() {
     await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE);
     await waitForLandscape();
   } catch (error) {
-    console.log('[dive-log] landscape profile unavailable:', error?.message);
+    if (typeof __DEV__ !== 'undefined' && __DEV__) console.log('[dive-log] landscape profile unavailable:', error?.message);
   }
   return previous;
 }
@@ -3507,7 +3507,7 @@ export default function DiveLogScreen({ account = null, appSettings = {}, onChan
         }
       } catch (e) {
         handledDownloadRef.current = null;
-        console.log('[dive-log] post-download reconcile failed:', e?.message);
+        if (typeof __DEV__ !== 'undefined' && __DEV__) console.log('[dive-log] post-download reconcile failed:', e?.message);
         Alert.alert('Dive review could not finish', e?.message || 'Your downloaded dives are saved. Please retry the review.', [
           { text: 'Later', style: 'cancel' },
           { text: 'Retry', onPress: () => setReviewRetry((value) => value + 1) },
@@ -3680,7 +3680,7 @@ export default function DiveLogScreen({ account = null, appSettings = {}, onChan
       await clearPendingReview(reviewTokenRef.current);
       reviewTokenRef.current = null;
     }).catch((error) => {
-      console.log('[location-log] suggestion scan failed:', error?.message);
+      if (typeof __DEV__ !== 'undefined' && __DEV__) console.log('[location-log] suggestion scan failed:', error?.message);
     });
   }, [pendingProposals.length, enqueueLocationSuggestions]);
 

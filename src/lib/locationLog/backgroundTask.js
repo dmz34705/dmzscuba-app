@@ -34,7 +34,7 @@ if (TaskManager) {
   TaskManager.defineTask(LOCATION_TASK_NAME, async ({ data, error }) => {
     if (error) {
       // eslint-disable-next-line no-console
-      console.log('[location-log] background task error:', error.message);
+      if (typeof __DEV__ !== 'undefined' && __DEV__) console.log('[location-log] background task error:', error.message);
       return;
     }
     // Resolve lazily to avoid the service/task registration import cycle.

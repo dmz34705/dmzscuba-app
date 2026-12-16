@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
 import useKeyboardOverlap from '../../components/useKeyboardOverlap';
+import useStablePreviewBox from '../../components/useStablePreviewBox';
 import { colors, radii, spacing } from '../../theme';
 import CropSurface, { FreeRatioHandle } from './CropSurface';
 import PhotoOverlayCard from './PhotoOverlayCard';
@@ -117,11 +118,8 @@ export default function DivePhotoShareScreen({ photo, dive, onClose }) {
     return () => { active = false; };
   }, [photo.uri]);
 
-  const [previewBox, setPreviewBox] = useState(null);
-  const onPreviewLayout = useCallback((e) => {
-    const { width, height } = e.nativeEvent.layout;
-    setPreviewBox((prev) => (prev && prev.width === width && prev.height === height ? prev : { width, height }));
-  }, []);
+  // Held still while the keyboard is up (Info text), so typing never resizes the photo.
+  const { box: previewBox, onLayout: onPreviewLayout, pinnedOffset } = useStablePreviewBox(keyboardOverlap);
 
   const ratio = photoSize ? cropFrameRatio(crop, photoSize) : 1;
   const ready = !!(previewBox && photoSize && loaded);
@@ -302,7 +300,7 @@ export default function DivePhotoShareScreen({ photo, dive, onClose }) {
           ) : loadError ? (
             <Text style={styles.body}>Couldn’t open this photo. It may have been removed from the phone.</Text>
           ) : frameWidth > 0 ? (
-            <View style={{ height: frameHeight, width: frameWidth }}>
+            <View style={[{ height: frameHeight, width: frameWidth }, pinnedOffset(frameWidth, frameHeight)]}>
               <CropSurface
                 crop={crop}
                 enabled={cropping}

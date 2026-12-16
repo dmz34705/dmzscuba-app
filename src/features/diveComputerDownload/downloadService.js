@@ -102,7 +102,7 @@ function log(text, level = 'info') {
   emit();
   // keep the Metro console useful too
   // eslint-disable-next-line no-console
-  console.log('[dc-download]', text);
+  if (typeof __DEV__ !== 'undefined' && __DEV__) console.log('[dc-download]', text);
 }
 
 export function subscribe(fn) {
